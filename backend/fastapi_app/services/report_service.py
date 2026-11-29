@@ -24,6 +24,7 @@ from fastapi_app.core.periods import (
     today_in,
 )
 from fastapi_app.models.category import Category
+from fastapi_app.models.split import SplitExpense
 from fastapi_app.models.transaction import Transaction
 from fastapi_app.schemas.report import (
     CategoryReportResponse,
@@ -102,6 +103,32 @@ async def _totals_by_type(
     return {kind: (Decimal(total), count) for kind, total, count in (await db.execute(stmt)).all()}
 
 
+async def _split_shares(
+    db: AsyncSession, user_id: uuid.UUID, period: Period
+) -> list[tuple[Decimal, datetime]]:
+    """(your share, date) for each group expense you paid from an account in the period.
+
+    The whole amount leaves your account, but only your own share is spending: the rest is
+    money you lent.
+    """
+    stmt = (
+        select(SplitExpense.shares, Transaction.transaction_date)
+        .join(SplitExpense, SplitExpense.id == Transaction.split_expense_id)
+        .where(*_counted_in(user_id, period), Transaction.type == "split")
+    )
+    return [
+        (Decimal(str(shares.get(str(user_id), "0"))), when)
+        for shares, when in (await db.execute(stmt)).all()
+    ]
+
+
+async def _spent(
+    db: AsyncSession, user_id: uuid.UUID, period: Period, expenses: Decimal
+) -> Decimal:
+    """Expense transactions plus your share of group expenses you paid."""
+    return expenses + sum((share for share, _ in await _split_shares(db, user_id, period)), ZERO)
+
+
 class ReportService:
     """Monthly totals, category breakdowns and daily spending for one user."""
 
@@ -109,11 +136,12 @@ class ReportService:
     async def monthly(
         db: AsyncSession, user_id: uuid.UUID, period: Period, trend_months: int = 6
     ) -> MonthlyReportResponse:
-        """Income, spending, net flow and savings rate. Spending is expense transactions only:
-        transfers move money between the user's own accounts (spec §6)."""
+        """Income, spending, net flow and savings rate. Spending is expense transactions and your
+        share of group expenses you paid: transfers move money between the user's own accounts."""
         totals = await _totals_by_type(db, user_id, period)
         income, income_count = totals.get("income", (ZERO, 0))
-        spent, expense_count = totals.get("expense", (ZERO, 0))
+        expenses, expense_count = totals.get("expense", (ZERO, 0))
+        spent = await _spent(db, user_id, period, expenses)
         transfers, _ = totals.get("transfer", (ZERO, 0))
         net = income - spent
 
@@ -122,7 +150,11 @@ class ReportService:
             month = period.shifted(delta)
             month_totals = totals if delta == 0 else await _totals_by_type(db, user_id, month)
             m_income = month_totals.get("income", (ZERO, 0))[0]
-            m_spent = month_totals.get("expense", (ZERO, 0))[0]
+            m_spent = (
+                spent
+                if delta == 0
+                else await _spent(db, user_id, month, month_totals.get("expense", (ZERO, 0))[0])
+            )
             trend.append(
                 MonthPoint(month=month.key, income=m_income, spent=m_spent, net=m_income - m_spent)
             )
@@ -158,7 +190,22 @@ class ReportService:
             .where(*_counted_in(user_id, period), Transaction.type == txn_type)
             .group_by(Transaction.category_id, Category.name, Category.icon, Category.color)
         )
-        rows = (await db.execute(stmt)).all()
+        rows: list[tuple[Any, ...]] = [tuple(r) for r in (await db.execute(stmt)).all()]
+        if txn_type == "expense":
+            # Your share of group expenses has no category: give it its own row so the rows still
+            # add up to the month's spending
+            shares = await _split_shares(db, user_id, period)
+            if shares:
+                rows.append(
+                    (
+                        None,
+                        "Group expenses",
+                        None,
+                        None,
+                        sum((s for s, _ in shares), ZERO),
+                        len(shares),
+                    )
+                )
         total = sum((Decimal(amount) for *_, amount, _count in rows), ZERO)
 
         def share(amount: Decimal) -> Decimal:
@@ -200,6 +247,10 @@ class ReportService:
         for kind, amount, when in (await db.execute(stmt)).all():
             day = local_date(when, period.tz)
             (spent if kind == "expense" else income)[day] += amount
+            counts[day] += 1
+        for share, when in await _split_shares(db, user_id, period):
+            day = local_date(when, period.tz)
+            spent[day] += share
             counts[day] += 1
 
         total_days = days_in_month(period.year, period.month)

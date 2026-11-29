@@ -32,7 +32,7 @@ describe('add expense flow', () => {
     expect(s.transactions[0]?.id).toBe(t.id);
     expect(bal('hdfc')).toBe(86000);
     expect(netBalance(s.accounts).total).toBe(124130);
-    expect(monthTotals(s.transactions, SEP).spent).toBe(19090);
+    expect(monthTotals(s.transactions, SEP).spent).toBe(22090);
     expect(categoryTotals(s.transactions, SEP).food).toBe(4650);
     expect(budgetStatus(s.budgets[0], s.transactions, SEP, TODAY)?.left).toBe(6450);
   });
@@ -60,7 +60,7 @@ describe('income and transfer', () => {
     expect(bal('hdfc')).toBe(81450);
     expect(bal('cash')).toBe(8200);
     expect(netBalance(db.get().accounts).total).toBe(124580);
-    expect(monthTotals(db.get().transactions, SEP).spent).toBe(18640);
+    expect(monthTotals(db.get().transactions, SEP).spent).toBe(21640);
   });
 });
 
@@ -150,7 +150,7 @@ describe('splits', () => {
     expect(p.owed).toBe(5700);
   });
 
-  it('a split you paid creates a transaction that is not spending', async () => {
+  it('a split you paid adds only your share to spending', async () => {
     await splitsRepo.addExpense({
       groupId: 'goa',
       title: 'Parasailing',
@@ -159,7 +159,8 @@ describe('splits', () => {
       method: 'equal',
       shares: { me: 1000, aman: 1000, rahul: 1000, karan: 1000 },
     });
-    expect(monthTotals(db.get().transactions, SEP).spent).toBe(18640);
+    // Your ₹1,000 share counts; the ₹3,000 you lent does not
+    expect(monthTotals(db.get().transactions, SEP).spent).toBe(22640);
     expect(overallPosition(db.get().groupExpenses, db.get().settlements, 'me').net).toBe(7700);
   });
 });

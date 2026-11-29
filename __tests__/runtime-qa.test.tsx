@@ -62,11 +62,11 @@ describe('Financial Invariants on Startup', () => {
     expect(nb.total).toBe(124580);
   });
 
-  it('verifies September spent ₹18,640, Income ₹43,000, Net flow +₹24,360', () => {
+  it('verifies September spent ₹21,640, Income ₹43,000, Net flow +₹21,360', () => {
     const mt = monthTotals(seed.transactions, '2026-09');
-    expect(mt.spent).toBe(18640);
+    expect(mt.spent).toBe(21640);
     expect(mt.income).toBe(43000);
-    expect(mt.net).toBe(24360);
+    expect(mt.net).toBe(21360);
   });
 
   it('verifies Budget is ₹17,100 / ₹24,000', () => {

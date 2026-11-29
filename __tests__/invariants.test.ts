@@ -27,12 +27,12 @@ describe('balances and monthly totals', () => {
     expect(nb.count).toBe(5);
   });
 
-  it('September: spent ₹18,640, income ₹43,000, net +₹24,360, savings rate 57%', () => {
+  it('September: spent ₹21,640 (with your ₹3,000 share of Goa), income ₹43,000, net +₹21,360, savings rate 50%', () => {
     const t = monthTotals(seed.transactions, SEP);
-    expect(t.spent).toBe(18640);
+    expect(t.spent).toBe(21640);
     expect(t.income).toBe(43000);
-    expect(t.net).toBe(24360);
-    expect(t.savingsRate).toBe(57);
+    expect(t.net).toBe(21360);
+    expect(t.savingsRate).toBe(50);
   });
 
   it('category totals match the canvas', () => {
@@ -60,7 +60,7 @@ describe('balances and monthly totals', () => {
   it('Home breakdown orders Bills, Food, Transport, Shopping, Other', () => {
     const b = spendingBreakdown(seed.transactions, SEP, seed.categories);
     expect(b.slices.map((s) => s.label)).toEqual(['Bills', 'Food', 'Transport', 'Shopping', 'Other']);
-    expect(b.slices[0]?.share).toBeCloseTo(42.9, 1);
+    expect(b.slices[0]?.share).toBeCloseTo(37, 1);
   });
 
   it('Swiggy is ₹1,370 of food, 33%', () => {
@@ -201,14 +201,14 @@ describe('reports and net worth', () => {
     expect(nw.net - (seed.history.at(-1)?.netWorth ?? 0)).toBe(14200);
   });
 
-  it('compared with August: −12%, food −18%, transport −10%, shopping +42%', () => {
+  it('compared with August: +2%, food −18%, transport −10%, shopping +42%', () => {
     const c = compareWithPrevious(seed.history, seed.transactions, SEP, [
       { id: 'total', label: 'Total spending' },
       { id: 'food', label: 'Food' },
       { id: 'transport', label: 'Transport' },
       { id: 'shopping', label: 'Shopping' },
     ]);
-    expect(c.map((x) => x.change)).toEqual([-12, -18, -10, 42]);
+    expect(c.map((x) => x.change)).toEqual([2, -18, -10, 42]);
   });
 
   it('top expenses: ChatGPT Plus, Gym, Amazon, Electricity', () => {

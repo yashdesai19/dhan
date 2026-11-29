@@ -54,10 +54,10 @@ None of these are hard-coded; `__tests__/invariants.test.ts` checks each one.
 | Figure | Value |
 | --- | --- |
 | Net balance | ₹1,24,580 |
-| September spent | ₹18,640 |
+| September spent | ₹21,640 (incl. your ₹3,000 share of a group expense) |
 | September income | ₹43,000 |
-| September net | +₹24,360 |
-| Savings rate | 57% |
+| September net | +₹21,360 |
+| Savings rate | 50% |
 | Budget used | ₹17,100 of ₹24,000 |
 | Splits | owed ₹5,700 · owe ₹1,000 · net ₹4,700 |
 | Goals saved | ₹98,000 |

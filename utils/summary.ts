@@ -24,15 +24,21 @@ export interface MonthTotals {
 }
 
 /**
- * Spending = expense transactions only. Transfers move money between your own accounts, and
- * your share of a group expense counts once you settle (spec §6 invariants).
+ * What a transaction adds to spending: an expense in full, and for a group expense you paid,
+ * your own share (what you didn't lend). Transfers move money between your own accounts.
  */
+export function spentOn(t: Transaction): Rupees {
+  if (t.type === 'expense') return t.amount;
+  if (t.type === 'split') return Math.max(0, t.amount - (t.lentAmount ?? 0));
+  return 0;
+}
+
 export function monthTotals(txs: readonly Transaction[], month: MonthKey): MonthTotals {
   let income = 0;
   let spent = 0;
   for (const t of inMonth(txs, month)) {
     if (t.type === 'income') income += t.amount;
-    else if (t.type === 'expense') spent += t.amount;
+    else spent += spentOn(t);
   }
   const net = income - spent;
   return { income, spent, net, savingsRate: percent(net, income) };
@@ -72,9 +78,14 @@ export function spendingBreakdown(
   categories: readonly Category[],
 ): { total: Rupees; slices: BreakdownSlice[] } {
   const totals = categoryTotals(txs, month);
-  const total = Object.values(totals).reduce((s, v) => s + v, 0);
+  // Your share of group expenses has no category: it goes under Other, so the chart adds up to
+  // the month's spending
+  const splitShares = inMonth(txs, month)
+    .filter((t) => t.type === 'split')
+    .reduce((s, t) => s + spentOn(t), 0);
+  const total = Object.values(totals).reduce((s, v) => s + v, 0) + splitShares;
   const charted: BreakdownSlice[] = [];
-  let other = 0;
+  let other = splitShares;
   for (const [id, amount] of Object.entries(totals)) {
     const cat = categories.find((c) => c.id === id);
     if (cat?.chartToken) {

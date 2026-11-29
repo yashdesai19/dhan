@@ -1057,3 +1057,44 @@ async def test_23_versioned_routes(async_client: httpx.AsyncClient) -> None:
         "/api/v1/net-worth/assets",
     ):
         assert (await async_client.get(url, headers=headers)).status_code == 200, url
+
+
+@pytest.mark.asyncio
+async def test_24_your_share_of_a_paid_group_expense_is_spending(
+    async_client: httpx.AsyncClient,
+) -> None:
+    """Paying ₹3,000 for two people spends your ₹1,500 share; the ₹1,500 you lent is not."""
+    _, headers = await register(async_client, "Split Payer")
+    friend, _ = await register(async_client, "Split Friend")
+    acc = await create_account(async_client, headers, balance="10000.00")
+    await post_tx(async_client, headers, acc["id"], "200.00", "2026-09-10T12:00:00+05:30")
+    group = await async_client.post(
+        "/groups", headers=headers, json={"name": "Trip", "member_ids": [friend["id"]]}
+    )
+    assert group.status_code == 201, group.text
+    split = await async_client.post(
+        "/splits",
+        headers=headers,
+        json={
+            "group_id": group.json()["id"],
+            "title": "Dinner",
+            "amount": "3000.00",
+            "split_type": "equal",
+            "account_id": acc["id"],
+            "date": "2026-09-12T20:00:00+05:30",
+        },
+    )
+    assert split.status_code == 201, split.text
+
+    monthly = await get_json(async_client, headers, "/reports/monthly?month=2026-09")
+    assert Decimal(monthly["spent"]) == Decimal("1700.00")
+    assert Decimal(monthly["trend"][-1]["spent"]) == Decimal("1700.00")
+
+    categories = await get_json(async_client, headers, "/reports/categories?month=2026-09")
+    assert Decimal(categories["total"]) == Decimal("1700.00")
+    group_row = next(c for c in categories["categories"] if c["name"] == "Group expenses")
+    assert Decimal(group_row["amount"]) == Decimal("1500.00")
+
+    daily = await get_json(async_client, headers, "/reports/daily?month=2026-09")
+    day = next(d for d in daily["days"] if d["date"] == "2026-09-12")
+    assert Decimal(day["spent"]) == Decimal("1500.00")
