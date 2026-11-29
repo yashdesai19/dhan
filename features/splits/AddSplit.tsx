@@ -26,7 +26,6 @@ import {
 import { useAddGroupExpense } from '@/data/queries';
 import { undo } from '@/data/queries/actions';
 import { useMoneyData } from '@/features/shared/hooks';
-import { useReturnTo } from '@/features/shared/nav';
 import { useSplitDraftStore } from '@/store/drafts';
 import { useToastStore } from '@/store/ui';
 import { fonts, moneySizes, radius, size, space, textVariants, useColors } from '@/theme';
@@ -108,7 +107,6 @@ export function AddSplitScreen() {
   const restore = useSplitDraftStore((x) => x.restore);
   const add = useAddGroupExpense();
   const show = useToastStore((x) => x.show);
-  const returnTo = useReturnTo();
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
 
@@ -165,7 +163,9 @@ export function AddSplitScreen() {
       {
         onSuccess: (ge) => {
           reset();
-          returnTo('/(tabs)');
+          // Close the form first: pushing while it is still open puts the group on top of it,
+          // and Back then returns to an empty form
+          router.dismissTo('/(tabs)');
           router.push(`/splits/${group.id}`);
           const others = memberIds.filter((id) => id !== ME && (shares[id] ?? 0) > 0).map(name);
           show({

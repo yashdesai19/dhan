@@ -33,10 +33,12 @@ type Filter = 'all' | 'bills' | 'emis' | 'income';
 export function RecurringScreen() {
   const router = useRouter();
   const { today, month } = useToday();
-  // This month, or next month once fewer than 7 days of this one are left
-  const daysLeft = daysInMonth(month) - Number(today.slice(8, 10));
-  const next = daysLeft < 7 ? shiftMonth(month, 1) : month;
   const recurring = useRecurring();
+  // This month, or next month once fewer than 7 days of this one are left and nothing in it is
+  // still due: otherwise payments due in those last days would show under neither month
+  const daysLeft = daysInMonth(month) - Number(today.slice(8, 10));
+  const dueThisMonth = outgoingInMonth(recurring.data ?? [], month).count > 0;
+  const next = daysLeft < 7 && !dueThisMonth ? shiftMonth(month, 1) : month;
   const accounts = useAccounts().data ?? [];
   const [filter, setFilter] = useState<Filter>('all');
 
