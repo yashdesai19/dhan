@@ -36,6 +36,7 @@ from fastapi_app.core.periods import get_timezone, today_in
 from fastapi_app.db.session import AsyncSessionLocal
 from fastapi_app.main import app
 from fastapi_app.models.ai import AIConversation, AIMessage
+from tests.helpers import remove_starter_cash
 
 TODAY = today_in(get_timezone())
 THIS_MONTH = f"{TODAY:%B %Y}"
@@ -58,7 +59,9 @@ async def register(client: httpx.AsyncClient, name: str) -> tuple[dict, dict]:
     )
     assert resp.status_code == 201
     data = resp.json()
-    return data["user"], {"Authorization": f"Bearer {data['access_token']}"}
+    headers = {"Authorization": f"Bearer {data['access_token']}"}
+    await remove_starter_cash(client, headers)
+    return data["user"], headers
 
 
 async def new_conversation(client: httpx.AsyncClient, headers: dict, **body: str) -> dict:

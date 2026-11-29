@@ -46,6 +46,7 @@ from fastapi_app.core.periods import (
 from fastapi_app.db.session import AsyncSessionLocal
 from fastapi_app.models.transaction import Transaction
 from fastapi_app.services.report_service import js_round, savings_rate
+from tests.helpers import remove_starter_cash
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -173,7 +174,9 @@ async def register(client: httpx.AsyncClient, name: str) -> tuple[dict, dict]:
     )
     assert resp.status_code == 201
     data = resp.json()
-    return data["user"], {"Authorization": f"Bearer {data['access_token']}"}
+    headers = {"Authorization": f"Bearer {data['access_token']}"}
+    await remove_starter_cash(client, headers)
+    return data["user"], headers
 
 
 async def create_account(

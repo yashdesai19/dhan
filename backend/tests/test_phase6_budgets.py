@@ -24,6 +24,8 @@ from decimal import Decimal
 import httpx
 import pytest
 
+from tests.helpers import remove_starter_cash
+
 
 async def register_and_login(client: httpx.AsyncClient, name: str) -> tuple[dict, dict]:
     """Helper to register a user and return user info with auth headers."""
@@ -36,6 +38,7 @@ async def register_and_login(client: httpx.AsyncClient, name: str) -> tuple[dict
     data = reg_resp.json()
     token = data["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
+    await remove_starter_cash(client, headers)
     return data["user"], headers
 
 

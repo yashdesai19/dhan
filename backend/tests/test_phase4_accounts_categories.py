@@ -23,6 +23,7 @@ from sqlalchemy import select
 from fastapi_app.db.session import AsyncSessionLocal
 from fastapi_app.models.account import Account
 from fastapi_app.models.category import Category
+from tests.helpers import remove_starter_cash
 
 
 async def register_and_login(client: httpx.AsyncClient, name: str) -> tuple[dict, dict]:
@@ -36,6 +37,7 @@ async def register_and_login(client: httpx.AsyncClient, name: str) -> tuple[dict
     data = reg_resp.json()
     token = data["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
+    await remove_starter_cash(client, headers)
     return data["user"], headers
 
 
