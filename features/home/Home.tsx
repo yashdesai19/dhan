@@ -287,7 +287,14 @@ export function HomeScreen() {
         ))}
       </View>
 
-      {insights.data ? <Banner icon="sparkle">{insights.data.home}</Banner> : null}
+      {/* From this book's own totals: the server-wide insight mixes in every book's money */}
+      {insights.data && (totals.income > 0 || totals.spent > 0) ? (
+        <Banner icon="sparkle">
+          {totals.income > 0
+            ? `You’ve kept ${inr(Math.max(0, totals.income - totals.spent))} of ${inr(totals.income)} earned this month.`
+            : `You’ve spent ${inr(totals.spent)} so far this month.`}
+        </Banner>
+      ) : null}
 
       <Card>
         <View style={styles.between}>
