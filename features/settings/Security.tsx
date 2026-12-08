@@ -9,7 +9,6 @@ import {
   Screen,
   SectionLabel,
   SegmentedControl,
-  SmallButton,
   Text,
   TextButton,
   Toggle,
@@ -105,33 +104,6 @@ export function SecurityScreen() {
         </View>
       ) : null}
       <View style={styles.gap10}>
-        <SectionLabel>Account</SectionLabel>
-        <ListCard>
-          <ListRow
-            leading={<IconTile icon="key" size="sm" />}
-            title="Change PIN"
-            chevron
-            accessibilityHint="Not available in this preview"
-          />
-          <ListRow
-            leading={<IconTile icon="lock" size="sm" />}
-            title="Change password"
-            chevron
-            accessibilityHint="Not available in this preview"
-          />
-          <ListRow
-            leading={<IconTile icon="shield" size="sm" />}
-            title="Two-step sign-in"
-            trailing={
-              <Text variant="small" color="muted">
-                On
-              </Text>
-            }
-            chevron
-          />
-        </ListCard>
-      </View>
-      <View style={styles.gap10}>
         <SectionLabel>Signed-in devices</SectionLabel>
         <ListCard>
           {devices.map((d) => (
@@ -140,16 +112,7 @@ export function SecurityScreen() {
               leading={<IconTile icon="phone" size="sm" />}
               title={d.name}
               subtitle={d.lastUsed}
-              trailing={
-                d.current ? (
-                  <Pill label="Active" tone="income" small />
-                ) : (
-                  <SmallButton
-                    label="Sign out"
-                    accessibilityHint={`Signs out ${d.name}. Not available in this preview`}
-                  />
-                )
-              }
+              trailing={d.current ? <Pill label="Active" tone="income" small /> : null}
             />
           ))}
         </ListCard>

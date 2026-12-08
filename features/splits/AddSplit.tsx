@@ -18,7 +18,6 @@ import {
   Stepper,
   StickyFooter,
   Text,
-  TextButton,
   TextField,
   TopBar,
   Touchable,
@@ -39,7 +38,7 @@ const METHODS: { value: SplitMethod; label: string }[] = [
   { value: 'exact', label: 'Exact' },
   { value: 'percent', label: 'Percent' },
   { value: 'shares', label: 'Shares' },
-  { value: 'itemwise', label: 'Item-wise' },
+  // Item-wise needs a way to add and edit items before it can be offered
 ];
 
 function MemberHead({ initials, name }: { initials: string; name: string }) {
@@ -297,11 +296,6 @@ export function AddSplitScreen() {
                 </View>
               </View>
             ))}
-            <TextButton
-              label="+ Add item"
-              size="sm"
-              accessibilityHint="Adding items is not available in this preview"
-            />
           </View>
         );
     }

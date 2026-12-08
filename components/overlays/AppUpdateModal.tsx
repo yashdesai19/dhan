@@ -13,6 +13,8 @@ import { Pill } from '@/components/ui/Display';
 import { Text } from '@/components/ui/Text';
 import { radius, space, useColors } from '@/theme';
 
+const IS_PLAY_BUILD = Constants.expoConfig?.extra?.store === 'play';
+
 interface AppVersionResponse {
   latest_version: string;
   min_version?: string;
@@ -71,6 +73,9 @@ export function AppUpdateModal() {
         // No update server reachable: fall through to the APK version check
       }
 
+      // Google Play installs update through the Play Store; only website installs fetch an APK
+      if (IS_PLAY_BUILD) return;
+
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 6000);
@@ -117,7 +122,7 @@ export function AppUpdateModal() {
       }
       return;
     }
-    if (!updateInfo.download_url) return;
+    if (!updateInfo.download_url || IS_PLAY_BUILD) return;
 
     // On Android, download directly within the app and launch Package Installer
     if (Platform.OS === 'android') {

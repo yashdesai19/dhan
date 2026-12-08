@@ -62,6 +62,12 @@ class TokenLogoutRequest(BaseModel):
     )
 
 
+class DeleteAccountRequest(BaseModel):
+    """Schema for POST /auth/me/delete: the password proves the owner is asking."""
+
+    password: str = Field(..., min_length=1, max_length=1024)
+
+
 class ProfileUpdate(BaseModel):
     """Fields a user may change about themselves (email and role are not among them)."""
 

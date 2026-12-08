@@ -10,6 +10,12 @@ const raw = process.env.EXPO_PUBLIC_DHAN_API_URL ?? (isTest ? '' : PRODUCTION_AP
 export const API_URL = raw.trim().replace(/\/+$/, '');
 export const isApiMode = !isTest || API_URL.length > 0;
 
+/**
+ * Public web pages (privacy policy, terms, account deletion), served by the dhan-web static site
+ * from public/legal. Static hosting never sleeps, so Google Play's checks can always reach them.
+ */
+export const LEGAL_URL = 'https://dhan-web.onrender.com/legal';
+
 /** Requests that take longer than this are treated as a network failure. */
 export const REQUEST_TIMEOUT_MS = 15_000;
 

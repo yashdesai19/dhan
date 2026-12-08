@@ -88,6 +88,7 @@ export default function AppLayout() {
         <Stack.Screen name="splits/settle/[personId]" options={sheet} />
         <Stack.Screen name="goals/[id]/add" options={sheet} />
         <Stack.Screen name="sign-out" options={sheet} />
+        <Stack.Screen name="delete-account" options={sheet} />
       </Stack>
       <ToastHost />
       {cover ? (

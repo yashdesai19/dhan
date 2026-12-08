@@ -192,11 +192,6 @@ export function AddExpenseScreen() {
       <View style={styles.extras}>
         <TextButton label={noteOpen ? '− Note' : '+ Note'} size="sm" onPress={() => setNoteOpen(!noteOpen)} />
         <TextButton
-          label="+ Receipt"
-          size="sm"
-          accessibilityHint="Attaching receipts is not available in this preview"
-        />
-        <TextButton
           label="+ Split"
           size="sm"
           onPress={() =>

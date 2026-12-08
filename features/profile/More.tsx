@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
+import * as Linking from 'expo-linking';
 
 import {
   Avatar,
@@ -15,6 +16,7 @@ import {
   Touchable,
 } from '@/components';
 import type { IconName } from '@/components/icons/paths';
+import { LEGAL_URL } from '@/data/api/config';
 import { useNotifications, useUser } from '@/data/queries';
 import { useSplits } from '@/features/splits/useSplits';
 import { useMoneyData } from '@/features/shared/hooks';
@@ -27,6 +29,8 @@ interface Item {
   title: string;
   subtitle?: string;
   href?: Href;
+  /** A web page, opened in the browser */
+  url?: string;
   trailing?: ReactNode;
 }
 
@@ -44,8 +48,13 @@ function Section({ label, items }: { label: string; items: Item[] }) {
             subtitle={i.subtitle}
             trailing={i.trailing}
             chevron
-            onPress={i.href ? () => router.push(i.href as Href) : undefined}
-            accessibilityHint={i.href ? undefined : 'Not available in this preview'}
+            onPress={
+              i.href
+                ? () => router.push(i.href as Href)
+                : i.url
+                  ? () => void Linking.openURL(i.url as string)
+                  : undefined
+            }
           />
         ))}
       </ListCard>
@@ -148,9 +157,8 @@ export function MoreScreen() {
       <Section
         label="Support"
         items={[
-          { icon: 'help', title: 'Help centre' },
-          { icon: 'lock', title: 'Privacy' },
-          { icon: 'doc', title: 'Terms of use' },
+          { icon: 'lock', title: 'Privacy policy', url: `${LEGAL_URL}/privacy.html` },
+          { icon: 'doc', title: 'Terms of use', url: `${LEGAL_URL}/terms.html` },
         ]}
       />
       <ListCard>

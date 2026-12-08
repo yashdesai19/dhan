@@ -39,7 +39,7 @@ export function GoalsScreen() {
 
   return (
     <Screen gap={space[22]}>
-      <TopBar title="Goals" trailing={<IconButton icon="plus" accessibilityLabel="New goal" />} />
+      <TopBar title="Goals" trailing={<IconButton icon="plus" accessibilityLabel="New goal" onPress={() => router.push('/goals/new')} />} />
       <View style={styles.gap6}>
         <Text variant="small" color="muted">
           {`Saved across ${plural(totals.count, 'goal', 'goals')}`}

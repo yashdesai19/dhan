@@ -10,6 +10,7 @@ from fastapi_app.core.rate_limit import limit_login, limit_refresh, limit_regist
 from fastapi_app.db.session import get_db
 from fastapi_app.models.user import User
 from fastapi_app.schemas.auth import (
+    DeleteAccountRequest,
     ForgotPasswordRequest,
     MessageResponse,
     ProfileUpdate,
@@ -123,6 +124,22 @@ async def update_me(
     """Change your display name."""
     user = await AuthService(session).update_profile(current_user, data.name)
     return UserPublic.model_validate(user)
+
+
+@router.post(
+    "/me/delete",
+    response_model=MessageResponse,
+    summary="Delete your account and all of your data",
+    dependencies=[Depends(limit_login)],
+)
+async def delete_me(
+    data: DeleteAccountRequest,
+    current_user: Annotated[User, Depends(require_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> MessageResponse:
+    """Permanently erase the account. The password is asked again so a stolen token can't."""
+    await AuthService(session).delete_account(current_user, data.password)
+    return MessageResponse(message="Your account and data have been deleted.")
 
 
 @router.post(

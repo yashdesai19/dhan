@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { router } from 'expo-router';
 
 import {
   Banner,
@@ -30,7 +31,11 @@ export function SubscriptionsScreen() {
     <Screen gap={space[20]}>
       <TopBar
         title="Subscriptions"
-        trailing={<IconButton icon="plus" accessibilityLabel="Add subscription" />}
+        trailing={<IconButton
+            icon="plus"
+            accessibilityLabel="Add subscription"
+            onPress={() => router.push('/recurring/new')}
+          />}
       />
       <View style={styles.gap6}>
         <Text variant="small" color="muted">

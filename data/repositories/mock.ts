@@ -576,6 +576,10 @@ export const authRepo = {
       return { email };
     }),
   signOut: (): Promise<void> => simulate(() => undefined),
+  deleteAccount: (password: string): Promise<void> =>
+    simulate(() => {
+      if (!password) throw new MockError('Enter your password to confirm.', 'invalid');
+    }),
   resetAttempts: () => {
     failedAttempts = 0;
   },

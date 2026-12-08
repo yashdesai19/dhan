@@ -172,8 +172,10 @@ export function SelectRow({
     <Touchable
       onPress={onPress}
       style={[styles.row, styles.selectRow]}
+      disabled={!onPress}
+      accessibilityRole={onPress ? 'button' : 'text'}
       accessibilityLabel={`${label}, ${value}`}
-      accessibilityHint="Opens options"
+      accessibilityHint={onPress ? 'Opens options' : undefined}
     >
       {icon ? <IconTile icon={icon} size="sm" /> : null}
       <Text variant="body" color="muted" style={styles.grow}>
@@ -182,7 +184,7 @@ export function SelectRow({
       <Text variant="body" weight="medium" numberOfLines={1}>
         {value}
       </Text>
-      <Icon name="chevR" size={iconSize.lg} color="faint" strokeWidth={2} />
+      {onPress ? <Icon name="chevR" size={iconSize.lg} color="faint" strokeWidth={2} /> : null}
     </Touchable>
   );
 }

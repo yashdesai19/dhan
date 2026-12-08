@@ -828,6 +828,13 @@ export const authRepo = {
     await tokens.clear();
     resetSessionState();
   },
+  /** Erases the account and all its data on the server, then forgets it on this device. */
+  deleteAccount: async (password: string): Promise<void> => {
+    if (!password) throw new ApiError('Enter your password to confirm.', 'invalid');
+    await api.post('/auth/me/delete', { password });
+    await tokens.clear();
+    resetSessionState();
+  },
   resetAttempts: () => {
     failedLogins = 0;
   },

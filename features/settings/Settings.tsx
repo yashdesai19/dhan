@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import * as Linking from 'expo-linking';
+import Constants from 'expo-constants';
 
 import {
   IconTile,
@@ -14,6 +16,7 @@ import {
   Toggle,
   TopBar,
 } from '@/components';
+import { LEGAL_URL } from '@/data/api/config';
 import { appLockAvailable, usePrefsStore, type ThemePref } from '@/store/prefs';
 import { space } from '@/theme';
 
@@ -97,18 +100,6 @@ export function SettingsScreen() {
         <SelectRow label="Week starts on" value="Monday" />
       </Group>
       <Group label="Money">
-        <ToggleRow
-          title="Budget alerts"
-          body="Heads-up at 90% of any budget."
-          value={p.budgetAlerts}
-          onChange={(v) => p.set('budgetAlerts', v)}
-        />
-        <ToggleRow
-          title="Weekly summary"
-          body="Every Sunday evening."
-          value={p.weeklySummary}
-          onChange={(v) => p.set('weeklySummary', v)}
-        />
         <SelectRow label="Month starts on" value="1st" />
       </Group>
       <Group label="Data">
@@ -127,11 +118,21 @@ export function SettingsScreen() {
         />
       </Group>
       <Group label="Legal">
-        <ListRow title="Privacy policy" chevron pad={14} />
-        <ListRow title="Terms of use" chevron pad={14} />
+        <ListRow
+          title="Privacy policy"
+          chevron
+          pad={14}
+          onPress={() => void Linking.openURL(`${LEGAL_URL}/privacy.html`)}
+        />
+        <ListRow
+          title="Terms of use"
+          chevron
+          pad={14}
+          onPress={() => void Linking.openURL(`${LEGAL_URL}/terms.html`)}
+        />
       </Group>
       <Text variant="caption" color="muted" align="center">
-        DHAN 1.0.0 (build 42)
+        DHAN {Constants.expoConfig?.version ?? ''}
       </Text>
     </Screen>
   );

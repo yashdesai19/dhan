@@ -35,6 +35,18 @@ services:
         value: "*"
       - key: DEFAULT_TIMEZONE
         value: Asia/Kolkata
+      # Password reset emails: any SMTP service (Brevo, Resend, Gmail app password). Set in the
+      # dashboard; without SMTP_HOST nobody can reset a forgotten password.
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: MAIL_FROM
+        sync: false
 
   # The web app / installable PWA. Static files on Render's CDN, so it never sleeps.
   - type: web

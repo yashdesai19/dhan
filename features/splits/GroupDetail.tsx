@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
+import { remind } from './remind';
+
 import {
   Avatar,
   AvatarStack,
   Button,
   EmptyState,
-  IconButton,
   IconTile,
   ListCard,
   ListRow,
@@ -101,7 +102,7 @@ export function GroupDetailScreen() {
         </StickyFooter>
       }
     >
-      <TopBar title={g.name} trailing={<IconButton icon="dots" accessibilityLabel="Group options" />} />
+      <TopBar title={g.name} />
       <View style={styles.meta}>
         <AvatarStack size="md" people={members.map((m) => ({ initials: m.initials, tone: m.avatarTone }))} />
         <Text variant="small" color="muted" style={styles.grow}>
@@ -156,7 +157,8 @@ export function GroupDetailScreen() {
                       {v >= 0 ? (
                         <SmallButton
                           label="Remind"
-                          accessibilityHint="Reminders are not available in this preview"
+                          accessibilityHint={`Share a reminder with ${p.name}`}
+                          onPress={() => remind(p.name, v, g.name)}
                         />
                       ) : (
                         <SmallButton

@@ -135,6 +135,8 @@ interface ConfirmSheetProps {
   cancelLabel?: string;
   onConfirm: () => void;
   loading?: boolean;
+  /** Shown between the message and the buttons, e.g. a field that confirms the action. */
+  children?: ReactNode;
 }
 
 /** Icon circle, title, body and two stacked buttons (Delete, Sign out). */
@@ -147,6 +149,7 @@ export function ConfirmSheet({
   cancelLabel = 'Cancel',
   onConfirm,
   loading,
+  children,
 }: ConfirmSheetProps) {
   const c = useColors();
   const { close } = useSheet();
@@ -168,6 +171,7 @@ export function ConfirmSheet({
           {body}
         </Text>
       </View>
+      {children}
       <Button label={confirmLabel} kind="danger" onPress={onConfirm} loading={loading} />
       <Button label={cancelLabel} kind="secondary" onPress={() => close()} />
     </>

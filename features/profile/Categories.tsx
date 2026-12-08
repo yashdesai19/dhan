@@ -1,15 +1,11 @@
 import { useMemo, useState } from 'react';
-import { StyleSheet } from 'react-native';
 
 import {
-  Button,
-  IconButton,
   IconTile,
   ListCard,
   ListRow,
   Screen,
   SegmentedControl,
-  Text,
   TopBar,
 } from '@/components';
 import { useMoneyData, useToday } from '@/features/shared/hooks';
@@ -35,7 +31,7 @@ export function CategoriesScreen() {
 
   return (
     <Screen gap={space[18]}>
-      <TopBar title="Categories" trailing={<IconButton icon="plus" accessibilityLabel="Add category" />} />
+      <TopBar title="Categories" />
       <SegmentedControl
         accessibilityLabel="Category type"
         value={kind}
@@ -52,22 +48,9 @@ export function CategoriesScreen() {
             leading={<IconTile icon={c.icon} />}
             title={c.name}
             subtitle={count ? `${count} this month · ${inr(total)}` : 'None this month'}
-            chevron
-            accessibilityHint="Editing categories is not available in this preview"
           />
         ))}
       </ListCard>
-      <Button
-        label="+ Custom category"
-        kind="dashed"
-        size="md"
-        accessibilityHint="Not available in this preview"
-      />
-      <Text variant="meta" color="muted" style={styles.note}>
-        Deleting a category moves its transactions to “Other”. Nothing is lost.
-      </Text>
     </Screen>
   );
 }
-
-const styles = StyleSheet.create({ note: { textAlign: 'center' } });

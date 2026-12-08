@@ -232,7 +232,7 @@ describe('Runtime QA: 25 User Flows', () => {
   });
 
   // Flow 12: Splits calculations
-  it('Flow 12: Splits screen and 5 split methods', async () => {
+  it('Flow 12: Splits screen and 4 split methods', async () => {
     const splits = renderWithProviders(<SplitsScreen />);
     expect(await splits.findByText('Overall, you’re owed')).toBeTruthy();
     expect(await splits.findByText('Goa Trip')).toBeTruthy();
@@ -243,7 +243,7 @@ describe('Runtime QA: 25 User Flows', () => {
     expect(await addSplit.findByText('Exact')).toBeTruthy();
     expect(await addSplit.findByText('Percent')).toBeTruthy();
     expect(await addSplit.findByText('Shares')).toBeTruthy();
-    expect(await addSplit.findByText('Item-wise')).toBeTruthy();
+    expect(addSplit.queryByText('Item-wise')).toBeNull(); // hidden until items can be added
     addSplit.unmount();
   });
 

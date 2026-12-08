@@ -1,6 +1,8 @@
 import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
+import { remind } from './remind';
+
 import {
   Avatar,
   AvatarStack,
@@ -180,7 +182,8 @@ export function SplitsScreen() {
                     trailing={
                       <SmallButton
                         label="Remind"
-                        accessibilityHint="Reminders are not available in this preview"
+                        accessibilityHint={`Share a reminder with ${p.name}`}
+                        onPress={() => remind(p.name, v)}
                       />
                     }
                   />

@@ -58,6 +58,14 @@ class Settings(BaseSettings):
     # Password reset codes are single use and expire after this long
     PASSWORD_RESET_TTL_MINUTES: int = 30
 
+    # Outgoing email (password reset codes). Any SMTP service works: Brevo, Resend, Gmail with
+    # an app password... With SMTP_HOST empty, production can't send reset codes.
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    MAIL_FROM: str = ""
+
     # Server settings
     FASTAPI_HOST: str = "0.0.0.0"
     FASTAPI_PORT: int = 8000

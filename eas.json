@@ -23,6 +23,25 @@
         "ORG_GRADLE_PROJECT_reactNativeArchitectures": "arm64-v8a"
       },
       "channel": "production"
+    },
+    "play": {
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_DHAN_API_URL": "https://dhan-api-jqfp.onrender.com",
+        "DHAN_STORE": "play"
+      },
+      "channel": "play"
+    }
+  },
+  "submit": {
+    "play": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "draft"
+      }
     }
   }
 }

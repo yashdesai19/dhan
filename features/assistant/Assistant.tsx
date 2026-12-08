@@ -1,12 +1,11 @@
 // DHAN AI — UI only. Suggested questions return the predefined mock responses (spec §15).
 import { useEffect, useRef } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   ChatBubble,
   Icon,
-  IconButton,
   Pill,
   SectionLabel,
   Text,
@@ -42,7 +41,7 @@ function useFetchAnswers(responses: AIResponse[], asked: AIResponse['id'][]) {
   }, [asked, responses, answers, askAI, setAnswer]);
   return (r: AIResponse) => (r.answer ? { answer: r.answer, stats: r.stats } : answers[r.id]);
 }
-import { fonts, iconSize, layout, motion, radius, size, space, textVariants, useColors } from '@/theme';
+import { iconSize, layout, motion, radius, size, space, useColors } from '@/theme';
 
 export function AssistantScreen() {
   const c = useColors();
@@ -80,7 +79,7 @@ export function AssistantScreen() {
         contentContainerStyle={[styles.content, { paddingTop }]}
         keyboardShouldPersistTaps="handled"
       >
-        <TopBar title="" trailing={<IconButton icon="dots" accessibilityLabel="Assistant options" />} />
+        <TopBar title="" />
         <View style={styles.titleRow} accessibilityRole="header">
           <Text variant="sheetTitle">DHAN AI</Text>
           <Pill label="Preview" small />
@@ -134,26 +133,6 @@ export function AssistantScreen() {
           { backgroundColor: c.bg, borderTopColor: c.line, paddingBottom: Math.max(insets.bottom, 30) },
         ]}
       >
-        <View style={styles.inputRow}>
-          <View style={[styles.input, { borderColor: c.line, backgroundColor: c.surface }]}>
-            <TextInput
-              accessibilityLabel="Ask DHAN AI"
-              placeholder="Ask about your money…"
-              placeholderTextColor={c.faint}
-              selectionColor={c.primary}
-              editable={false}
-              style={[styles.inputText, { color: c.ink }]}
-            />
-            <IconButton icon="mic" variant="bare" accessibilityLabel="Voice input" />
-          </View>
-          <Touchable
-            accessibilityLabel="Send"
-            accessibilityHint="Typing questions is not available in this preview; tap a suggestion"
-            style={[styles.send, { backgroundColor: c.primary }]}
-          >
-            <Icon name="send" size={iconSize.lg} color="onPrimary" strokeWidth={2} />
-          </Touchable>
-        </View>
         <Text variant="micro" weight="regular" color="muted" align="center">
           DHAN AI can make mistakes. Check important numbers.
         </Text>
@@ -187,17 +166,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   inputBar: { paddingTop: space[12], paddingHorizontal: space[16], borderTopWidth: 1, gap: space[8] },
-  inputRow: { flexDirection: 'row', alignItems: 'center', gap: space[10] },
-  input: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 48,
-    borderRadius: 24,
-    borderWidth: 1,
-    paddingLeft: space[16],
-    paddingRight: space[4],
-  },
-  inputText: { flex: 1, fontFamily: fonts.regular, fontSize: textVariants.body.fontSize, padding: 0 },
-  send: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
 });

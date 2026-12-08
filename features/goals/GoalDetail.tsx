@@ -5,7 +5,6 @@ import {
   Banner,
   Button,
   EmptyState,
-  IconButton,
   IconTile,
   KpiTile,
   ListCard,
@@ -52,18 +51,12 @@ export function GoalDetailScreen() {
       overlay={
         <StickyFooter>
           <View style={styles.row}>
-            <Button
-              label="Withdraw"
-              kind="secondary"
-              grow
-              accessibilityHint="Not available in this preview"
-            />
             <Button label="Add money" grow onPress={() => router.push(`/goals/${g.id}/add`)} />
           </View>
         </StickyFooter>
       }
     >
-      <TopBar title={g.name} trailing={<IconButton icon="edit" accessibilityLabel="Edit goal" />} />
+      <TopBar title={g.name} />
       <View style={styles.center}>
         <ProgressRing value={p.pct} accessibilityLabel={`${p.pct} percent saved`}>
           <Text maxScale={1.2} tabular style={styles.ringValue}>

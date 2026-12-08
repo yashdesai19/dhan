@@ -1,5 +1,6 @@
 """Authentication service implementing core security workflows."""
 
+import asyncio
 import hashlib
 import logging
 import secrets
@@ -8,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
 from jwt.exceptions import ExpiredSignatureError, PyJWTError
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -270,7 +271,8 @@ class AuthService:
             )
         )
         await self.session.commit()
-        send_password_reset(user.email, raw)
+        # SMTP blocks: run it off the event loop
+        await asyncio.to_thread(send_password_reset, user.email, raw)
 
     async def reset_password(self, raw_token: str, new_password: str) -> None:
         """Sets a new password with a valid code, then ends every existing session."""
@@ -313,3 +315,97 @@ class AuthService:
             await self.user_repo.revoke_all_user_tokens(current_user.id)
 
         await self.session.commit()
+
+    async def delete_account(self, user: User, password: str) -> None:
+        """Erase the user's account and every piece of their own data.
+
+        Split groups they share with other people keep their history, so the others' balances
+        stay right: there the user row stays as an anonymous "Deleted user" with no email,
+        password or sessions. Otherwise the user row itself is deleted.
+        """
+        if not verify_password(password, user.password_hash):
+            raise HTTPException(
+                # 400, not 401: the app reads a 401 as "session ended" and signs out
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="That password is not right.",
+            )
+        uid = {"uid": user.id}
+
+        async def run(sql: str) -> None:
+            await self.session.execute(text(sql), uid)
+
+        # Split groups with no one else in them go entirely
+        await run("""
+            CREATE TEMP TABLE _solo_groups ON COMMIT DROP AS
+            SELECT g.id FROM dhan_groups g
+            WHERE (g.created_by_id = :uid
+                   OR EXISTS (SELECT 1 FROM dhan_group_members m
+                              WHERE m.group_id = g.id AND m.user_id = :uid))
+              AND NOT EXISTS (SELECT 1 FROM dhan_group_members m
+                              WHERE m.group_id = g.id AND m.user_id <> :uid)
+        """)
+        await run("""UPDATE dhan_transactions SET split_expense_id = NULL WHERE split_expense_id IN
+                     (SELECT id FROM dhan_splits WHERE group_id IN (SELECT id FROM _solo_groups))""")
+        await run("DELETE FROM dhan_settlements WHERE group_id IN (SELECT id FROM _solo_groups)")
+        await run("DELETE FROM dhan_splits WHERE group_id IN (SELECT id FROM _solo_groups)")
+        await run("DELETE FROM dhan_group_members WHERE group_id IN (SELECT id FROM _solo_groups)")
+        await run("DELETE FROM dhan_groups WHERE id IN (SELECT id FROM _solo_groups)")
+        # Shared groups they created pass to the longest-standing other member
+        await run("""
+            UPDATE dhan_groups g SET created_by_id = (
+                SELECT m.user_id FROM dhan_group_members m
+                WHERE m.group_id = g.id AND m.user_id <> :uid
+                ORDER BY m.joined_at LIMIT 1)
+            WHERE g.created_by_id = :uid
+        """)
+
+        # Their own records, children before parents
+        for table in (
+            "dhan_ai_messages",
+            "dhan_ai_conversations",
+            "dhan_goal_contributions",
+        ):
+            await run(f"DELETE FROM {table} WHERE user_id = :uid")  # noqa: S608
+        await run("""DELETE FROM dhan_goal_contributions
+                     WHERE goal_id IN (SELECT id FROM dhan_goals WHERE user_id = :uid)""")
+        for table in (
+            "dhan_goals",
+            "dhan_recurring_payments",
+            "dhan_budgets",
+            "dhan_transactions",
+            "dhan_assets",
+            "dhan_liabilities",
+            "dhan_net_worth_snapshots",
+            "dhan_accounts",
+            "dhan_categories",
+            "dhan_books",
+            "refresh_tokens",
+            "password_reset_tokens",
+        ):
+            await run(f"DELETE FROM {table} WHERE user_id = :uid")  # noqa: S608
+
+        shared = (
+            await self.session.execute(
+                text("""
+                    SELECT EXISTS (SELECT 1 FROM dhan_splits WHERE paid_by_id = :uid)
+                        OR EXISTS (SELECT 1 FROM dhan_settlements
+                                   WHERE payer_id = :uid OR payee_id = :uid)
+                        OR EXISTS (SELECT 1 FROM dhan_group_members WHERE user_id = :uid)
+                """),
+                uid,
+            )
+        ).scalar_one()
+
+        user_id = user.id
+        if shared:
+            user.name = "Deleted user"
+            user.email = f"deleted-{user_id.hex}@deleted.dhan"
+            user.password_hash = hash_password(secrets.token_urlsafe(32))
+            user.status = "disabled"
+            user.role = "user"
+            user.last_login_at = None
+        else:
+            self.session.expunge(user)
+            await run("DELETE FROM users WHERE id = :uid")
+        await self.session.commit()
+        security_log.warning("Account deleted for user %s (kept anonymous: %s)", user_id, shared)

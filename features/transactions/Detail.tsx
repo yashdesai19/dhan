@@ -154,20 +154,6 @@ export function TransactionDetailScreen() {
           muted={t.repeats !== 'monthly'}
         />
         <Row icon="note" label="Note" value={t.note || t.detail || 'None'} muted={!t.note && !t.detail} />
-        <ListRow
-          leading={<IconTile icon="camera" size="sm" />}
-          title="Receipt"
-          trailing={
-            <Text
-              variant="body"
-              weight="semibold"
-              color="primary"
-              accessibilityHint="Not available in this preview"
-            >
-              Add photo
-            </Text>
-          }
-        />
       </ListCard>
       {catBudget && cat ? (
         <Card gap={space[10]}>

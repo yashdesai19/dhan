@@ -132,7 +132,7 @@ async def test_03_paying_a_group_expense_moves_the_account_not_spending(
     assert [(t["type"], t["split_expense_id"]) for t in txs] == [("split", expense["id"])]
     month = datetime.now(UTC).strftime("%Y-%m")
     report = (await async_client.get(f"/reports/monthly?month={month}&tz=UTC", headers=me_h)).json()
-    assert Decimal(report["spent"]) == 0  # your share counts once settled, not here
+    assert Decimal(report["spent"]) == Decimal("300")  # your share of what you paid is spending
 
     # The payment can't be edited on its own...
     tx_id = txs[0]["id"]

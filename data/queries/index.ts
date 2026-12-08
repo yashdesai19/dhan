@@ -262,6 +262,14 @@ export function useSignOut() {
   const qc = useQueryClient();
   return useMutation({ mutationFn: authRepo.signOut, onSettled: () => qc.clear() });
 }
+/** Deletes the account on the server and forgets everything on the device. */
+export function useDeleteAccount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (password: string) => authRepo.deleteAccount(password),
+    onSuccess: () => qc.clear(),
+  });
+}
 export function useAskAI() {
   return useMutation({ mutationFn: (question: string) => aiRepo.ask(question) });
 }
