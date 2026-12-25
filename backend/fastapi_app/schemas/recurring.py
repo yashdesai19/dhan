@@ -32,6 +32,9 @@ class RecurringPaymentCreate(BaseModel):
         description="Frequency cadence: daily, weekly, monthly, quarterly, yearly",
     )
     next_due_date: date = Field(..., description="Next execution / due date")
+    anchor_day: int | None = Field(
+        None, ge=1, le=31, description="Day of month it repeats on, when the next month is shorter"
+    )
     status: str = Field(
         "active",
         pattern="^(active|inactive|paused|cancelled)$",

@@ -40,6 +40,8 @@ class CategoryCreate(CategoryBase):
     """Schema for creating a new custom category."""
 
     parent_id: uuid.UUID | None = None
+    # The business book it is for; null means Personal
+    book_id: uuid.UUID | None = None
 
 
 class CategoryUpdate(BaseModel):
@@ -80,6 +82,7 @@ class CategoryResponse(BaseModel):
 
     id: uuid.UUID
     user_id: uuid.UUID | None = None
+    book_id: uuid.UUID | None = None
     name: str
     category_type: str
     icon: str

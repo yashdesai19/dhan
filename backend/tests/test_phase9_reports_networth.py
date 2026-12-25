@@ -223,13 +223,20 @@ async def seed_dhan(client: httpx.AsyncClient) -> dict:
         key: (await create_account(client, headers, **{**acc, "balance": str(opening[key])}))["id"]
         for key, acc in SEED_ACCOUNTS.items()
     }
+    # Sign-up already made the usual categories; add the ones the seed has on top
+    ready = {
+        (c["name"], c["category_type"]): c["id"]
+        for c in await get_json(client, headers, "/categories")
+    }
     categories = {}
     for key, (name, kind) in SEED_CATEGORIES.items():
-        resp = await client.post(
-            "/categories", headers=headers, json={"name": name, "category_type": kind}
-        )
-        assert resp.status_code == 201, resp.text
-        categories[key] = resp.json()["id"]
+        if (name, kind) not in ready:
+            resp = await client.post(
+                "/categories", headers=headers, json={"name": name, "category_type": kind}
+            )
+            assert resp.status_code == 201, resp.text
+            ready[(name, kind)] = resp.json()["id"]
+        categories[key] = ready[(name, kind)]
 
     for kind, title, category, account, amount, day, time in SEED_TRANSACTIONS:
         fields: dict[str, object] = {"description": title}

@@ -5,11 +5,12 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, exists
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship, synonym
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship, synonym
 
 from fastapi_app.db.base import Base
+from fastapi_app.models.book import Book
 
 if TYPE_CHECKING:
     from fastapi_app.models.recurring import RecurringPayment
@@ -76,6 +77,11 @@ class Account(Base):
     )
 
     account_type = synonym("type")
+
+    # Worked out on load: its book was closed, so the account is out of lists and totals as well
+    in_closed_book: Mapped[bool] = column_property(
+        exists().where(Book.id == book_id, Book.archived.is_(True)).correlate_except(Book)
+    )
 
     # Relationships
     user: Mapped["User"] = relationship("User", back_populates="accounts")

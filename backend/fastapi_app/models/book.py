@@ -26,6 +26,7 @@ class Book(Base):
     )
     name: Mapped[str] = mapped_column(String(60), nullable=False)
     kind: Mapped[str] = mapped_column(String(20), default="business", nullable=False)
+    # A closed book keeps its accounts and entries, but they stay out of lists and totals
     archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False

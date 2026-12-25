@@ -22,6 +22,7 @@ from fastapi_app.schemas.recurring import (
     RecurringSummaryResponse,
     RecurringTriggerResponse,
 )
+from fastapi_app.services.book_service import closed_account_ids
 
 logger = logging.getLogger(__name__)
 
@@ -187,7 +188,7 @@ class RecurringService:
             amount=payment_in.amount,
             frequency=payment_in.frequency,
             next_due_date=payment_in.next_due_date,
-            anchor_day=payment_in.next_due_date.day,
+            anchor_day=effective_anchor_day(payment_in.next_due_date, payment_in.anchor_day),
             status=payment_in.status,
             auto_pay=payment_in.auto_pay,
             notes=payment_in.notes,
@@ -217,8 +218,12 @@ class RecurringService:
         status_filter: str | None = None,
         month: str | None = None,
     ) -> list[RecurringPaymentResponse]:
-        """Lists user recurring payments with optional filtering."""
-        query = select(RecurringPayment).where(RecurringPayment.user_id == user_id)
+        """Lists user recurring payments with optional filtering; those of a closed book wait
+        until it is reopened."""
+        query = select(RecurringPayment).where(
+            RecurringPayment.user_id == user_id,
+            RecurringPayment.account_id.not_in(closed_account_ids(user_id)),
+        )
 
         if kind:
             query = query.where(RecurringPayment.kind == kind)
@@ -345,6 +350,7 @@ class RecurringService:
         query = select(RecurringPayment).where(
             RecurringPayment.user_id == user_id,
             RecurringPayment.status == "active",
+            RecurringPayment.account_id.not_in(closed_account_ids(user_id)),
         )
         all_items = (await db.execute(query)).scalars().all()
 
@@ -456,7 +462,7 @@ class RecurringService:
             .execution_options(populate_existing=True)
         )
         account = (await db.execute(acc_stmt)).scalar_one_or_none()
-        if account is None:
+        if account is None or account.in_closed_book:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Linked account unavailable.",
@@ -474,7 +480,7 @@ class RecurringService:
             date=datetime.combine(exec_date, datetime.min.time(), tzinfo=UTC),
             status="completed",
             is_recurring=True,
-            note=payment.notes or f"Recurring execution for {payment.title}",
+            note=payment.notes or "",
         )
         db.add(tx)
 

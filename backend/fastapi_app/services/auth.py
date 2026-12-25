@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fastapi_app.core.config import settings
+from fastapi_app.core.default_categories import ORDER_STEP, PERSONAL_CATEGORIES
 from fastapi_app.core.mailer import send_password_reset
 from fastapi_app.core.rate_limit import LOGIN_FAILURES_PER_EMAIL
 from fastapi_app.core.security import (
@@ -26,6 +27,7 @@ from fastapi_app.core.security import (
     verify_password,
 )
 from fastapi_app.models.account import Account
+from fastapi_app.models.category import Category
 from fastapi_app.models.token import PasswordResetToken, RefreshToken
 from fastapi_app.models.user import User
 from fastapi_app.repositories.user import UserRepository
@@ -84,6 +86,17 @@ class AuthService:
         # Every expense and income needs an account: start each user with a Cash wallet so the
         # first entry works straight after sign-up
         self.session.add(Account(user_id=user.id, name="Cash", type="cash"))
+        # ...and with categories to file it under
+        self.session.add_all(
+            Category(
+                user_id=user.id,
+                name=c.name,
+                category_type=c.kind,
+                icon=c.icon,
+                ordering=i * ORDER_STEP,
+            )
+            for i, c in enumerate(PERSONAL_CATEGORIES, start=1)
+        )
 
         # Generate tokens
         access_token = create_access_token(

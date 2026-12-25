@@ -34,6 +34,7 @@ from fastapi_app.schemas.report import (
     MonthlyReportResponse,
     MonthPoint,
 )
+from fastapi_app.services.book_service import in_open_book
 
 ZERO = Decimal("0.00")
 COUNTED_STATUS = "completed"
@@ -81,13 +82,15 @@ class Period:
 
 
 def _counted_in(user_id: uuid.UUID, period: Period) -> tuple[ColumnElement[bool], ...]:
-    """The user's completed transactions dated within the period (half-open range)."""
+    """The user's completed transactions dated within the period (half-open range), except those
+    in a closed book."""
     start, end = period.bounds
     return (
         Transaction.user_id == user_id,
         Transaction.status == COUNTED_STATUS,
         Transaction.transaction_date >= start,
         Transaction.transaction_date < end,
+        in_open_book(user_id),
     )
 
 

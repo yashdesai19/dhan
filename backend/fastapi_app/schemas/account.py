@@ -80,6 +80,7 @@ class AccountUpdate(BaseModel):
     type: str | None = None
     balance: Decimal | None = None
     currency: str | None = Field(default=None, min_length=3, max_length=3)
+    # Sending null clears either of these; leaving it out changes nothing
     credit_limit: Decimal | None = Field(default=None, ge=0)
     due_date: int | None = Field(default=None, ge=1, le=31)
     archived: bool | None = None
@@ -125,13 +126,24 @@ class AccountResponse(BaseModel):
     currency: str
     credit_limit: Decimal | None = None
     due_date: int | None = None
+    # Put away by the user, or part of a closed book
     archived: bool
+    in_closed_book: bool = False
     include_in_total: bool = True
+    institution_name: str = ""
+    account_number_mask: str = ""
     book_id: uuid.UUID | None = None
     created_at: datetime
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="after")
+    def closed_book_puts_account_away(self) -> "AccountResponse":
+        """Every list and total already leaves archived accounts out, so a closed book's accounts
+        are reported the same way (older app versions included)."""
+        self.archived = self.archived or self.in_closed_book
+        return self
 
 
 class AccountListResponse(BaseModel):

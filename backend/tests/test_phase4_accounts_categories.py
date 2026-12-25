@@ -20,6 +20,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
+from fastapi_app.core.default_categories import PERSONAL_CATEGORIES
 from fastapi_app.db.session import AsyncSessionLocal
 from fastapi_app.models.account import Account
 from fastapi_app.models.category import Category
@@ -442,7 +443,11 @@ async def test_08_create_custom_categories_and_ordering(async_client: httpx.Asyn
             .scalars()
             .all()
         )
-        assert len(db_cats) == 2
+        # On top of the ones every user starts with
+        started_with = {(c.name, c.kind) for c in PERSONAL_CATEGORIES}
+        added = {c.name for c in db_cats if (c.name, c.category_type) not in started_with}
+        assert added == {"Gym & Fitness", "Freelance Consulting"}
+        assert len(db_cats) == len(PERSONAL_CATEGORIES) + 2
 
 
 @pytest.mark.asyncio

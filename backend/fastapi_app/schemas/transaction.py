@@ -75,6 +75,7 @@ class TransactionUpdate(BaseModel):
 
     account_id: uuid.UUID | None = None
     destination_account_id: uuid.UUID | None = None
+    # Sending null leaves the entry without a category; leaving it out changes nothing
     category_id: uuid.UUID | None = None
     amount: Decimal | None = Field(default=None, gt=Decimal("0.00"))
     type: str | None = None

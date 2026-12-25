@@ -1691,3 +1691,24 @@ async def test_18_subscriptions_normalised_by_frequency(async_client: httpx.Asyn
     assert summary["subscriptions_count"] == 3
     assert Decimal(summary["subscriptions_monthly"]) == Decimal("300.00")  # 100 + 100 + 100
     assert Decimal(summary["subscriptions_yearly"]) == Decimal("3600.00")
+
+
+@pytest.mark.asyncio
+async def test_19_repeat_from_a_month_end_entry(async_client: httpx.AsyncClient) -> None:
+    """The app's Repeat: the day of month survives a short month, and no made-up note is added."""
+    _, headers = await register_and_login(async_client, "Repeat User")
+    acc = await create_account(async_client, headers, "Till")
+    await create_recurring(
+        async_client,
+        headers,
+        acc["id"],
+        amount="9000.50",
+        next_due_date="2026-02-28",
+        anchor_day=31,
+        auto_pay=True,
+    )
+    run = (await async_client.post("/recurring/process-due", headers=headers)).json()
+    assert run["executed_count"] == 1
+    assert run["results"][0]["new_due_date"] == "2026-03-31"
+    booked = await list_transactions(async_client, headers)
+    assert [(t["amount"], t["notes"]) for t in booked] == [("9000.50", "")]

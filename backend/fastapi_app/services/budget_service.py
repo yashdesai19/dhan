@@ -21,6 +21,7 @@ from fastapi_app.schemas.budget import (
     BudgetUpdate,
     CategoryBudgetStatus,
 )
+from fastapi_app.services.book_service import in_open_book
 
 
 def compute_month_range(year: int, month: int) -> tuple[date, date]:
@@ -80,6 +81,7 @@ async def calculate_budget_spent(
         Transaction.status == "completed",
         Transaction.transaction_date >= start,
         Transaction.transaction_date < end,
+        in_open_book(user_id),
     )
     if category_id is not None:
         stmt = stmt.where(Transaction.category_id == category_id)

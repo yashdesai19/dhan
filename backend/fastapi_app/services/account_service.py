@@ -12,24 +12,25 @@ from fastapi_app.schemas.account import AccountCreate, AccountUpdate
 from fastapi_app.services import book_service
 
 
+async def _refuse_taken_name(
+    db: AsyncSession, user_id: uuid.UUID, name: str, besides: uuid.UUID | None = None
+) -> None:
+    """Names are unique (ignoring case) among the accounts a user can see."""
+    taken = await db.execute(book_service.account_name_taken(user_id, name, besides=besides))
+    if taken.first() is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"An active account named '{name}' already exists.",
+        )
+
+
 async def create_account(
     db: AsyncSession,
     user_id: uuid.UUID,
     data: AccountCreate,
 ) -> Account:
     """Create a new financial account for the authenticated user."""
-    # Check for duplicate account name for this user (case-insensitive)
-    query = select(Account).where(
-        Account.user_id == user_id,
-        func.lower(Account.name) == data.name.lower().strip(),
-        Account.archived.is_(False),
-    )
-    result = await db.execute(query)
-    if result.scalars().first() is not None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"An active account named '{data.name}' already exists.",
-        )
+    await _refuse_taken_name(db, user_id, data.name)
 
     # Validate credit card specifics
     if data.type == "credit_card":
@@ -132,21 +133,12 @@ async def update_account(
     """Update an existing account verifying user ownership."""
     account = await get_account(db=db, user_id=user_id, account_id=account_id)
 
-    # If renaming, ensure name uniqueness for this user
-    if data.name is not None and data.name.lower().strip() != account.name.lower():
-        dup_query = select(Account).where(
-            Account.user_id == user_id,
-            func.lower(Account.name) == data.name.lower().strip(),
-            Account.id != account_id,
-            Account.archived.is_(False),
-        )
-        existing = (await db.execute(dup_query)).scalars().first()
-        if existing:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"An active account named '{data.name}' already exists.",
-            )
-        account.name = data.name
+    # Renaming, or bringing back an archived account whose name was reused since
+    name = data.name if data.name is not None else account.name
+    restoring = account.archived and data.archived is False
+    if restoring or name.lower() != account.name.lower():
+        await _refuse_taken_name(db, user_id, name, besides=account_id)
+    account.name = name
 
     if "book_id" in data.model_fields_set:
         if data.book_id is not None:
@@ -162,20 +154,10 @@ async def update_account(
     if data.currency is not None:
         account.currency = data.currency
 
-    if data.credit_limit is not None:
-        if data.credit_limit < Decimal("0.00"):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Credit limit cannot be negative.",
-            )
+    if "credit_limit" in data.model_fields_set:
         account.credit_limit = data.credit_limit
 
-    if data.due_date is not None:
-        if not (1 <= data.due_date <= 31):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Due date must be between 1 and 31.",
-            )
+    if "due_date" in data.model_fields_set:
         account.due_date = data.due_date
 
     if data.archived is not None:

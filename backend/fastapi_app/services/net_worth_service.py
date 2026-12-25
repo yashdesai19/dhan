@@ -94,7 +94,11 @@ class NetWorthService:
             (
                 await db.execute(
                     select(Account)
-                    .where(Account.user_id == user_id, Account.archived.is_(False))
+                    .where(
+                        Account.user_id == user_id,
+                        Account.archived.is_(False),
+                        Account.in_closed_book.is_(False),
+                    )
                     .order_by(Account.created_at, Account.name)
                 )
             )

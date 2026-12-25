@@ -33,6 +33,14 @@ class Category(Base):
         nullable=True,
         default=None,
     )
+    # Each business book has its own list; empty means the user's Personal book
+    book_id: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("dhan_books.id", name="fk_dhan_categories_book_id", ondelete="SET NULL"),
+        nullable=True,
+        default=None,
+        index=True,
+    )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     category_type: Mapped[str] = mapped_column(String(20), default="expense", nullable=False)
     icon: Mapped[str] = mapped_column(String(50), default="", nullable=False)
@@ -49,6 +57,7 @@ class Category(Base):
         default=None,
     )
     is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # False once the user removes it: no longer offered, but old entries still show it
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     ordering: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(

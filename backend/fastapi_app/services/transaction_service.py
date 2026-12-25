@@ -14,6 +14,7 @@ from fastapi_app.models.account import Account
 from fastapi_app.models.category import Category
 from fastapi_app.models.transaction import Transaction
 from fastapi_app.schemas.transaction import TransactionCreate, TransactionUpdate
+from fastapi_app.services.book_service import in_open_book
 
 
 async def _get_account_for_update(
@@ -35,6 +36,15 @@ async def _get_account_for_update(
             detail=f"Account '{account_id}' not found or does not belong to user.",
         )
     return account
+
+
+def _refuse_closed_book(account: Account) -> None:
+    """An entry added to a closed book would vanish from the user's lists the moment it is saved."""
+    if account.in_closed_book:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"'{account.name}' is in a closed book. Reopen the book to use it.",
+        )
 
 
 def _refuse_split(tx: Transaction) -> None:
@@ -94,6 +104,7 @@ async def create_transaction(
 
     # Financial operations under database transaction
     source_acc = await _get_account_for_update(db, user_id, data.account_id)
+    _refuse_closed_book(source_acc)
 
     if clean_type == "expense":
         # Expense decreases account balance
@@ -119,6 +130,7 @@ async def create_transaction(
             )
 
         dest_acc = await _get_account_for_update(db, user_id, data.destination_account_id)
+        _refuse_closed_book(dest_acc)
         source_acc.balance = Decimal(str(source_acc.balance)) - data.amount
         dest_acc.balance = Decimal(str(dest_acc.balance)) + data.amount
         dest_account_id = data.destination_account_id
@@ -179,8 +191,11 @@ async def list_transactions(
     limit: int = 100,
     offset: int = 0,
 ) -> tuple[list[Transaction], int]:
-    """List transactions for the authenticated user with filtering, search, sorting, and pagination."""
-    query = select(Transaction).where(Transaction.user_id == user_id)
+    """List transactions for the authenticated user with filtering, search, sorting, and pagination.
+
+    Entries of a closed book are left out until it is reopened.
+    """
+    query = select(Transaction).where(Transaction.user_id == user_id, in_open_book(user_id))
 
     if account_id:
         query = query.where(
@@ -315,6 +330,12 @@ async def update_transaction(
             )
 
         # Step 3: Apply new financial effect
+        kept = {tx.account_id, tx.destination_account_id}
+        moved_to = {target_source_id}
+        if target_type == "transfer" and target_dest_id:
+            moved_to.add(target_dest_id)
+        for account_id in moved_to - kept:
+            _refuse_closed_book(await _get_account_for_update(db, user_id, account_id))
         if target_type == "expense":
             new_source = await _get_account_for_update(db, user_id, target_source_id)
             new_source.balance = Decimal(str(new_source.balance)) - target_amount
@@ -345,7 +366,7 @@ async def update_transaction(
         tx.account_id = target_source_id
 
     # Update non-financial attributes
-    if data.category_id is not None:
+    if "category_id" in data.model_fields_set:
         await _validate_category(db, user_id, data.category_id)
         tx.category_id = data.category_id
 
