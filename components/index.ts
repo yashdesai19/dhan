@@ -14,7 +14,14 @@ export {
   Stepper,
   type ChipOption,
 } from './ui/Controls';
-export { TextField, AmountInput, Keypad, AmountDisplay, type KeypadKey } from './ui/Inputs';
+export {
+  TextField,
+  AmountInput,
+  Keypad,
+  AmountDisplay,
+  type KeypadKey,
+  type TextFieldProps,
+} from './ui/Inputs';
 export {
   IconTile,
   LetterTile,

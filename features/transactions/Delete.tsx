@@ -1,11 +1,12 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 
-import { ConfirmSheet, Sheet, useSheet } from '@/components';
+import { Banner, ConfirmSheet, Sheet, useSheet } from '@/components';
 import { useDeleteTransaction } from '@/data/queries';
 import { undo } from '@/data/queries/actions';
 import { useMoneyData, useToday } from '@/features/shared/hooks';
 import { useReturnTo } from '@/features/shared/nav';
+import { runUndo } from '@/features/shared/undo';
 import { useToastStore } from '@/store/ui';
 import { dayLabel, monthOf } from '@/utils/dates';
 import { transactionTitle } from '@/utils/describe';
@@ -50,17 +51,23 @@ function Body() {
               show({
                 message: `${{ expense: 'Expense', income: 'Income', transfer: 'Transfer' }[kind]} deleted`,
                 actionLabel: 'Undo',
-                onAction: () => {
-                  void undo
-                    .deletedTransaction(qc, removed)
-                    .then((restored) => router.push(`/transactions/${restored.id}`));
-                },
+                onAction: () =>
+                  runUndo(async () => {
+                    const restored = await undo.deletedTransaction(qc, removed);
+                    router.push(`/transactions/${restored.id}`);
+                  }),
               });
             });
           },
         })
       }
-    />
+    >
+      {del.error ? (
+        <Banner icon="alert" tone="error">
+          {del.error.message}
+        </Banner>
+      ) : null}
+    </ConfirmSheet>
   );
 }
 

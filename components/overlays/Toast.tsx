@@ -24,7 +24,8 @@ export function ToastHost() {
 
   useEffect(() => {
     if (!current) return;
-    haptics.success();
+    if (current.tone === 'error') haptics.warning();
+    else haptics.success();
     AccessibilityInfo.announceForAccessibility(current.message);
     const id = current.id;
     const t = setTimeout(() => hide(id), motion.toastHold);
@@ -57,7 +58,7 @@ export function ToastHost() {
         ]}
       >
         <Icon
-          name="check"
+          name={current.tone === 'error' ? 'alert' : 'check'}
           size={iconSize.xl}
           color={scheme === 'light' ? 'gold' : 'primary'}
           strokeWidth={2}

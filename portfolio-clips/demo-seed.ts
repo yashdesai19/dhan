@@ -2,7 +2,6 @@
 import type {
   AIResponse,
   Account,
-  AppNotification,
   Asset,
   Budget,
   Category,
@@ -10,7 +9,6 @@ import type {
   Goal,
   Group,
   GroupExpense,
-  Insights,
   Liability,
   MonthHistory,
   Person,
@@ -113,19 +111,6 @@ export const categories: Category[] = [
   { id: 'cashback', name: 'Cashback', short: 'Cashback', icon: 'coin', kind: 'income' },
   { id: 'interest', name: 'Interest', short: 'Interest', icon: 'percent', kind: 'income' },
   { id: 'other-in', name: 'Other', short: 'Other', icon: 'coin', kind: 'income' },
-];
-
-/** Chip order for Add expense (canvas): Food, Transport, Shopping, Bills, Health, Fun. */
-export const expenseChipOrder = ['food', 'transport', 'shopping', 'bills', 'health', 'fun'];
-/** Chip order for Add income (canvas). */
-export const incomeChipOrder = [
-  'salary',
-  'freelancing',
-  'business',
-  'gift-in',
-  'cashback',
-  'interest',
-  'other-in',
 ];
 
 let n = 0;
@@ -544,12 +529,19 @@ export const people: Person[] = [
 ];
 
 export const groups: Group[] = [
-  { id: 'goa', name: 'Goa Trip', memberIds: ['me', 'aman', 'rahul', 'karan'], createdAt: '2026-09-20' },
+  {
+    id: 'goa',
+    name: 'Goa Trip',
+    memberIds: ['me', 'aman', 'rahul', 'karan'],
+    createdAt: '2026-09-20',
+    createdBy: 'me',
+  },
   {
     id: 'flat',
     name: 'Flat 402',
     memberIds: ['me', 'aman', 'rahul', 'karan'],
     createdAt: '2026-06-01',
+    createdBy: 'karan',
     about: 'rent, groceries, Wi-Fi',
   },
 ];
@@ -847,64 +839,6 @@ export const history: MonthHistory[] = [
   },
 ];
 
-export const notifications: AppNotification[] = [
-  {
-    id: 'n1',
-    icon: 'calendar',
-    tone: 'warn',
-    title: 'Rent due tomorrow',
-    body: '₹6,000, your share for Flat 402.',
-    at: '9:00 am',
-    section: 'today',
-    unread: true,
-    route: '/recurring',
-  },
-  {
-    id: 'n2',
-    icon: 'alert',
-    tone: 'warn',
-    title: 'Transport is at 93%',
-    body: '₹200 left for the rest of the month.',
-    at: '9:06 am',
-    section: 'today',
-    unread: true,
-    route: '/budget/transport',
-  },
-  {
-    id: 'n3',
-    icon: 'users',
-    tone: 'primary',
-    title: 'Alex added Scooter rental',
-    body: 'Goa Trip · you borrowed ₹600.',
-    at: 'Yesterday',
-    section: 'earlier',
-    unread: false,
-    route: '/splits/goa',
-  },
-  {
-    id: 'n4',
-    icon: 'chart',
-    tone: 'neutral',
-    title: 'Your week in money',
-    body: 'You spent ₹4,120 this week, ₹900 less than last week.',
-    at: 'Sun 28 Sep',
-    section: 'earlier',
-    unread: false,
-    route: '/reports',
-  },
-  {
-    id: 'n5',
-    icon: 'target',
-    tone: 'primary',
-    title: 'Kerala Trip goal is 60% there',
-    body: '₹12,000 to go by 15 Dec.',
-    at: 'Fri 26 Sep',
-    section: 'earlier',
-    unread: false,
-    route: '/goals',
-  },
-];
-
 export const aiResponses: AIResponse[] = [
   {
     id: 'food',
@@ -949,15 +883,6 @@ export const aiResponses: AIResponse[] = [
     ],
   },
 ];
-
-export const insights: Insights = {
-  home: 'You’ve spent 18% less on food than last September. At this pace you’ll save about ₹24,000 this month.',
-  search: 'Grocery Mart is 33% of your food spending this month.',
-  goals: 'Moving ₹2,000 more a month into Emergency Fund gets it back on track.',
-  subscriptions: 'You pay for two video services, Movie Stream and Video Plus. Keep both?',
-  budgetSuggestion:
-    'Based on your last 3 months, with 10% breathing room. Split across Bills, Food, Transport and Shopping.',
-};
 
 export const devices: Device[] = [
   { id: 'd1', name: 'Phone', lastUsed: 'This device', current: true },

@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import type { TextInput } from 'react-native';
 import { useRouter } from 'expo-router';
 
 import { Banner, Button, Screen, Text, TextField, TopBar } from '@/components';
 import { useConfirmReset } from '@/data/queries';
 import { layout, space } from '@/theme';
+import { PasswordField } from './fields';
 
 /** Second half of password reset: the code from the email plus a new password. */
 export function ResetPasswordScreen() {
@@ -13,8 +15,11 @@ export function ResetPasswordScreen() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const passwordBox = useRef<TextInput>(null);
+  const ready = !!code.trim() && password.length >= 8;
 
   const submit = () => {
+    if (!ready || confirm.isPending) return;
     setError(null);
     confirm.mutate(
       { code, password },
@@ -41,24 +46,27 @@ export function ResetPasswordScreen() {
             label="Reset code"
             value={code}
             onChangeText={setCode}
-            autoCapitalize="none"
-            hint="It’s in the reset email."
+            autoCapitalize="characters"
+            autoCorrect={false}
+            hint="The 12 letters and numbers in the reset email."
+            next={passwordBox}
           />
-          <TextField
+          <PasswordField
+            ref={passwordBox}
             label="New password"
             value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-            autoCapitalize="none"
+            onChangeText={(v) => {
+              setPassword(v);
+              setError(null);
+            }}
+            autoComplete="new-password"
+            textContentType="newPassword"
             hint="At least 8 characters."
             error={error}
+            returnKeyType="go"
+            onSubmitEditing={submit}
           />
-          <Button
-            label="Change password"
-            onPress={submit}
-            loading={confirm.isPending}
-            disabled={!code.trim() || password.length < 8}
-          />
+          <Button label="Change password" onPress={submit} loading={confirm.isPending} disabled={!ready} />
         </>
       )}
     </Screen>

@@ -8,6 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from fastapi_app.core.periods import MONTH_PATTERN, local_today
 from fastapi_app.schemas.category import CategoryResponse
 
 
@@ -33,7 +34,7 @@ class BudgetBase(BaseModel):
     )
     month: str | None = Field(
         default=None,
-        pattern=r"^\d{4}-(0[1-9]|1[0-2])$",
+        pattern=MONTH_PATTERN,
         description="Target month in YYYY-MM format",
     )
     period: str = Field(
@@ -80,7 +81,7 @@ class BudgetCreate(BudgetBase):
                 if not month_val and hasattr(s_date, "strftime"):
                     data["month"] = s_date.strftime("%Y-%m")
             elif not month_val and not s_date and not e_date:
-                today = date.today()
+                today = local_today()
                 start, end = compute_month_range(today.year, today.month)
                 data["start_date"] = start
                 data["end_date"] = end
@@ -99,7 +100,7 @@ class CategoryBudgetCreate(BaseModel):
 
     category_id: uuid.UUID = Field(..., description="Target category ID")
     amount: Decimal = Field(..., gt=0, decimal_places=2, max_digits=15)
-    month: str | None = Field(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    month: str | None = Field(default=None, pattern=MONTH_PATTERN)
     warn_at_percent: int = Field(default=90, ge=1, le=100)
     rollover: bool = Field(default=False)
 
@@ -109,7 +110,7 @@ class BudgetUpdate(BaseModel):
 
     amount: Decimal | None = Field(default=None, gt=0, decimal_places=2, max_digits=15)
     category_id: uuid.UUID | None = None
-    month: str | None = Field(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    month: str | None = Field(default=None, pattern=MONTH_PATTERN)
     period: str | None = None
     start_date: date | None = None
     end_date: date | None = None

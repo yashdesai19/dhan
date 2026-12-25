@@ -20,13 +20,15 @@ function useLockAndPrivacy() {
       const prefs = usePrefsStore.getState();
       if (s !== 'active') {
         setInactive(prefs.hideInSwitcher);
-        leftAt.current ??= Date.now();
+        // The phone's own unlock prompt also covers the app; that isn't leaving it
+        if (!useSessionStore.getState().locked) leftAt.current ??= Date.now();
         return;
       }
       setInactive(false);
-      const away = leftAt.current ? Date.now() - leftAt.current : 0;
+      const left = leftAt.current;
       leftAt.current = null;
-      if (prefs.appLock && away >= LOCK_AFTER_MS[prefs.lockAfter] && !useSessionStore.getState().locked) {
+      if (left === null || useSessionStore.getState().locked) return;
+      if (prefs.appLock && Date.now() - left >= LOCK_AFTER_MS[prefs.lockAfter]) {
         useSessionStore.getState().lock();
         router.push('/lock');
       }
@@ -48,11 +50,19 @@ const sheet = {
 } as const;
 
 export default function AppLayout() {
-  const c = useColors();
   const sessionReady = useSessionStore((s) => s.hydrated);
   const prefsReady = usePrefsStore((s) => s.hydrated);
   const hydrated = sessionReady && prefsReady;
   const signedIn = useSessionStore((s) => s.signedIn);
+
+  if (!hydrated) return null;
+  if (!signedIn) return <Redirect href="/login" />;
+  return <SignedIn />;
+}
+
+/** Mounted once the saved session and settings are known, so it can tell whether to start locked. */
+function SignedIn() {
+  const c = useColors();
   const cover = useLockAndPrivacy();
   // Only a cold start or deep link into a locked app redirects. Later locks (resume, "Preview
   // lock screen") push /lock above this stack so it stays mounted and Unlock returns in place.
@@ -62,8 +72,6 @@ export default function AppLayout() {
     return p.appLock && s.locked;
   });
 
-  if (!hydrated) return null;
-  if (!signedIn) return <Redirect href="/login" />;
   if (lockedOnEntry) return <Redirect href="/lock" />;
 
   return (

@@ -7,6 +7,8 @@ export interface ToastSpec {
   message: string;
   actionLabel?: string;
   onAction?: () => void;
+  /** 'error' for something that didn't happen; otherwise the toast confirms with a tick. */
+  tone?: 'error';
   /** 'tabs' sits above the tab bar (112); 'footer' above a sticky footer (120). */
   placement: 'tabs' | 'footer' | 'bottom';
 }
@@ -32,9 +34,7 @@ export const useToastStore = create<ToastStore>((set, get) => ({
 }));
 
 /** A fetched DHAN AI answer, or why it couldn't be fetched. */
-export type AssistantAnswer =
-  | { answer: string; stats: AIResponse['stats'] }
-  | { error: string };
+export type AssistantAnswer = { answer: string; stats: AIResponse['stats'] } | { error: string };
 
 interface AssistantStore {
   asked: AIResponse['id'][];

@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from fastapi_app.core.money import MAX_MONEY
+
 
 class AccountBase(BaseModel):
     """Base schema for account attributes."""
@@ -19,14 +21,18 @@ class AccountBase(BaseModel):
     )
     type: str = Field(
         "savings",
+        min_length=1,
+        max_length=30,
         description="Account type: savings, bank, cash, wallet, credit_card, investment, other",
     )
-    balance: Decimal = Field(default=Decimal("0.00"), description="Account balance")
+    balance: Decimal = Field(
+        default=Decimal("0.00"), ge=-MAX_MONEY, le=MAX_MONEY, description="Account balance"
+    )
     currency: str = Field(
         default="INR", min_length=3, max_length=3, description="3-character currency code"
     )
     credit_limit: Decimal | None = Field(
-        default=None, ge=0, description="Credit limit for credit cards"
+        default=None, ge=0, le=MAX_MONEY, description="Credit limit for credit cards"
     )
     due_date: int | None = Field(
         default=None, ge=1, le=31, description="Day of month when credit payment is due (1-31)"
@@ -77,16 +83,16 @@ class AccountUpdate(BaseModel):
     """Schema for updating an existing account (all fields optional)."""
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
-    type: str | None = None
-    balance: Decimal | None = None
+    type: str | None = Field(default=None, min_length=1, max_length=30)
+    balance: Decimal | None = Field(default=None, ge=-MAX_MONEY, le=MAX_MONEY)
     currency: str | None = Field(default=None, min_length=3, max_length=3)
     # Sending null clears either of these; leaving it out changes nothing
-    credit_limit: Decimal | None = Field(default=None, ge=0)
+    credit_limit: Decimal | None = Field(default=None, ge=0, le=MAX_MONEY)
     due_date: int | None = Field(default=None, ge=1, le=31)
     archived: bool | None = None
     include_in_total: bool | None = None
-    institution_name: str | None = None
-    account_number_mask: str | None = None
+    institution_name: str | None = Field(default=None, max_length=100)
+    account_number_mask: str | None = Field(default=None, max_length=20)
     # Sending null moves the account to the Personal book; leaving it out changes nothing
     book_id: uuid.UUID | None = None
 

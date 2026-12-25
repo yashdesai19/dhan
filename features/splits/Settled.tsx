@@ -6,9 +6,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Card, Icon, Text } from '@/components';
 import { undo } from '@/data/queries/actions';
 import { useToday } from '@/features/shared/hooks';
+import { runUndo } from '@/features/shared/undo';
 import { layout, space, useColors } from '@/theme';
 import { weekdayDayMonth } from '@/utils/dates';
-import { inr } from '@/utils/format';
+import { inr, inrExact } from '@/utils/format';
 import { useSplits } from './useSplits';
 
 const METHOD_LABEL: Record<string, string> = { upi: 'UPI', cash: 'cash', bank: 'bank transfer' };
@@ -44,7 +45,7 @@ export function SettledScreen() {
       <View
         style={styles.body}
         accessible
-        accessibilityLabel={`${square ? `You and ${p.name} are all square` : 'Payment recorded'}. ${inr(Number(amount))} recorded.`}
+        accessibilityLabel={`${square ? `You and ${p.name} are all square` : 'Payment recorded'}. ${inrExact(Number(amount))} recorded.`}
       >
         <View style={[styles.check, { backgroundColor: c.primarySoft }]}>
           <Icon name="check" size={40} color="primary" strokeWidth={2.4} />
@@ -53,7 +54,7 @@ export function SettledScreen() {
           {square ? `You and ${p.name}\nare all square` : 'Payment recorded'}
         </Text>
         <Text variant="body" color="muted" align="center">
-          {`${inr(Number(amount))} recorded as paid by ${METHOD_LABEL[method] ?? method} · ${weekdayDayMonth(today)}`}
+          {`${inrExact(Number(amount))} recorded as paid by ${METHOD_LABEL[method] ?? method} · ${weekdayDayMonth(today)}`}
         </Text>
         <View style={styles.card}>
           <Card gap={space[10]}>
@@ -79,7 +80,10 @@ export function SettledScreen() {
           kind="ghost"
           size="sm"
           onPress={() =>
-            void undo.settlement(qc, settlementId).then(() => router.replace(`/splits/settle/${personId}`))
+            runUndo(async () => {
+              await undo.settlement(qc, settlementId);
+              router.replace(`/splits/settle/${personId}`);
+            })
           }
         />
       </View>

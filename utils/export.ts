@@ -2,7 +2,7 @@
 import type { Account, Category, MonthKey, Transaction } from '@/types/domain';
 import type { ProfitAndLoss } from './books';
 import { monthYear } from './dates';
-import { inr } from './format';
+import { inrExact } from './format';
 import { inMonth, sortNewestFirst } from './summary';
 
 export interface ExportRow {
@@ -83,7 +83,7 @@ export function statementHtml(opts: {
 }): string {
   const { bookName, month, business, pl, rows } = opts;
   const line = (label: string, amount: number, cls = '') =>
-    `<tr class="${cls}"><td>${esc(label)}</td><td class="num">${esc(inr(amount))}</td></tr>`;
+    `<tr class="${cls}"><td>${esc(label)}</td><td class="num">${esc(inrExact(amount))}</td></tr>`;
   const result = pl.profit >= 0 ? (business ? 'Net profit' : 'Saved') : business ? 'Net loss' : 'Overspent';
   return `<!doctype html><html><head><meta charset="utf-8"><style>
 body{font-family:-apple-system,Roboto,sans-serif;color:#1c1b1a;margin:32px;font-size:12px}
@@ -104,7 +104,7 @@ ${line(result, Math.abs(pl.profit), 'total')}
 ${rows
   .map(
     (r) =>
-      `<tr><td>${esc(r.date)}</td><td>${esc(r.title)}</td><td>${esc(r.category)}</td><td>${esc(r.account)}</td><td class="num">${esc(inr(r.amount, r.amount > 0 ? 'plus' : 'none'))}</td></tr>`,
+      `<tr><td>${esc(r.date)}</td><td>${esc(r.title)}</td><td>${esc(r.category)}</td><td>${esc(r.account)}</td><td class="num">${esc(inrExact(r.amount, r.type === TYPE_LABEL.income ? 'plus' : 'auto'))}</td></tr>`,
   )
   .join('')}
 </table></body></html>`;

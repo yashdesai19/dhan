@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from fastapi import HTTPException, status
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -28,7 +28,15 @@ from fastapi_app.schemas.split import (
     SplitExpenseUpdate,
     SplitItemInput,
 )
-from fastapi_app.services.transaction_service import _get_account_for_update
+from fastapi_app.services.transaction_service import (
+    _get_account_for_update,
+    _get_transaction_for_update,
+    _lock_accounts,
+    _refuse_closed_book,
+    _refuse_split,
+    _revert_balances,
+    hold_id,
+)
 
 
 def _to_cents(amount: Decimal) -> int:
@@ -68,6 +76,7 @@ def compute_shares(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="At least one group member must participate in the split.",
         )
+    member_ids = list(dict.fromkeys(member_ids))  # someone listed twice still has one share
 
     out: dict[str, Decimal] = {}
     total_cents = _to_cents(amount)
@@ -219,7 +228,7 @@ def compute_shares(
         member_cents_accum: dict[str, int] = {str(m): 0 for m in member_ids}
         for item in items:
             item_cents = _to_cents(item.amount)
-            item_members = [m for m in item.member_ids if m in member_ids]
+            item_members = [m for m in dict.fromkeys(item.member_ids) if m in member_ids]
             if not item_members:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -427,7 +436,11 @@ async def delete_group(
     user_id: uuid.UUID,
     group_id: uuid.UUID,
 ) -> None:
-    """Delete a split group and cascade expenses and memberships."""
+    """Delete a split group and cascade expenses and memberships.
+
+    The money its expenses took from people's accounts was really spent, and with the group gone
+    nobody owes any of it back: those payments stay in their ledgers as ordinary expenses.
+    """
     group = await db.get(SplitGroup, group_id)
     if group is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found.")
@@ -436,6 +449,12 @@ async def delete_group(
             status_code=status.HTTP_403_FORBIDDEN, detail="Only creator can delete this group."
         )
 
+    group_expenses = select(SplitExpense.id).where(SplitExpense.group_id == group_id)
+    await db.execute(
+        update(Transaction)
+        .where(Transaction.split_expense_id.in_(group_expenses))
+        .values(type="expense", split_expense_id=None)
+    )
     await db.delete(group)
     await db.commit()
 
@@ -541,12 +560,39 @@ async def remove_group_member(
 # ---------------------------------------------------------------------------
 
 
+async def _take_out_replaced(
+    db: AsyncSession, current_user_id: uuid.UUID, data: SplitExpenseCreate
+) -> Transaction:
+    """Remove the ordinary expense that a group payment takes the place of, or the same money would
+    leave the account twice."""
+    assert data.replaces_transaction_id is not None
+    if data.account_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only an expense you paid from an account can take the place of an entry.",
+        )
+    replaced = await _get_transaction_for_update(db, current_user_id, data.replaces_transaction_id)
+    _refuse_split(replaced)
+    if replaced.type != "expense":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Only an expense can be split."
+        )
+    await _lock_accounts(db, current_user_id, replaced.account_id, data.account_id)
+    await _revert_balances(db, current_user_id, replaced)
+    await db.delete(replaced)
+    return replaced
+
+
 async def create_split_expense(
     db: AsyncSession,
     current_user_id: uuid.UUID,
     data: SplitExpenseCreate,
 ) -> SplitExpenseResponse:
     """Create a split expense using one of the five split methods."""
+    if data.id is not None:
+        await hold_id(db, data.id)
+        if await db.get(SplitExpense, data.id) is not None:
+            return await get_split_expense(db, current_user_id, data.id)
     paid_by_id = data.paid_by_id or current_user_id
 
     # 1. Resolve members
@@ -601,7 +647,14 @@ async def create_split_expense(
     # Serialize shares to JSON-compatible strings
     serialized_shares = {k: str(v) for k, v in calculated_shares.items()}
 
+    when, notes = data.date, data.notes
+    if data.replaces_transaction_id is not None:
+        replaced = await _take_out_replaced(db, current_user_id, data)
+        when = when or replaced.transaction_date
+        notes = notes or replaced.notes or None
+
     expense = SplitExpense(
+        id=data.id or uuid.uuid4(),
         group_id=data.group_id,
         title=data.title.strip(),
         amount=data.amount,
@@ -609,8 +662,8 @@ async def create_split_expense(
         split_type=data.split_type,
         shares=serialized_shares,
         split_details={"method": data.display_method} if data.display_method else None,
-        date=data.date or datetime.now(UTC),
-        notes=data.notes,
+        date=when or datetime.now(UTC),
+        notes=notes,
     )
     db.add(expense)
     if data.account_id is not None:
@@ -621,6 +674,7 @@ async def create_split_expense(
                 detail="An account can only be charged for an expense you paid.",
             )
         account = await _get_account_for_update(db, current_user_id, data.account_id)
+        _refuse_closed_book(account)
         await db.flush()
         db.add(
             Transaction(
@@ -630,7 +684,7 @@ async def create_split_expense(
                 type="split",
                 description=data.title.strip(),
                 transaction_date=expense.date,
-                notes=data.notes or "",
+                notes=notes or "",
                 split_expense_id=expense.id,
             )
         )
@@ -713,8 +767,8 @@ async def update_split_expense(
     expense_id: uuid.UUID,
     data: SplitExpenseUpdate,
 ) -> SplitExpenseResponse:
-    """Update title or notes of an existing split expense."""
-    exp = await db.get(SplitExpense, expense_id)
+    """Update the title, notes or date of an existing split expense, and of its payment."""
+    exp = await db.get(SplitExpense, expense_id, with_for_update=True, populate_existing=True)
     if exp is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Split expense not found."
@@ -723,6 +777,12 @@ async def update_split_expense(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Only payer can edit this expense."
         )
+    if data.amount is not None and data.amount != exp.amount:
+        # Everyone's share was worked out from it
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The amount can't be changed. Delete this expense and add it again.",
+        )
 
     if data.title is not None:
         exp.title = data.title.strip()
@@ -730,6 +790,12 @@ async def update_split_expense(
         exp.notes = data.notes.strip()
     if data.date is not None:
         exp.date = data.date
+    # The payment in the payer's own ledger shows the same details
+    linked = await db.execute(select(Transaction).where(Transaction.split_expense_id == exp.id))
+    for tx in linked.scalars():
+        tx.description = exp.title
+        tx.notes = exp.notes or ""
+        tx.transaction_date = exp.date
 
     await db.commit()
     await db.refresh(exp)
@@ -742,7 +808,8 @@ async def delete_split_expense(
     expense_id: uuid.UUID,
 ) -> None:
     """Delete a split expense."""
-    exp = await db.get(SplitExpense, expense_id)
+    # Locked and read again: of two deletes sent at once, the second must not refund it twice
+    exp = await db.get(SplitExpense, expense_id, with_for_update=True, populate_existing=True)
     if exp is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Split expense not found."
@@ -1021,27 +1088,43 @@ async def list_people(
     db: AsyncSession,
     current_user_id: uuid.UUID,
 ) -> list[PersonResponse]:
-    """People the user shares a group with. Never a directory of other registered users."""
-    # Fetch all users who share a group with current user
-    stmt = (
-        select(User)
-        .join(GroupMember, GroupMember.user_id == User.id)
-        .where(
-            GroupMember.group_id.in_(
-                select(GroupMember.group_id).where(GroupMember.user_id == current_user_id)
+    """People the user shares a group with, or did: someone who left keeps a name in its history.
+
+    Never a directory of other registered users.
+    """
+    my_groups = select(GroupMember.group_id).where(GroupMember.user_id == current_user_id)
+    known = set(
+        await db.scalars(select(GroupMember.user_id).where(GroupMember.group_id.in_(my_groups)))
+    )
+    expenses = await db.execute(
+        select(SplitExpense.paid_by_id, SplitExpense.shares).where(
+            or_(
+                SplitExpense.group_id.in_(my_groups),
+                SplitExpense.paid_by_id == current_user_id,
+                SplitExpense.shares.has_key(str(current_user_id)),
             )
         )
-        .distinct()
     )
+    for paid_by_id, shares in expenses:
+        known.add(paid_by_id)
+        known.update(uuid.UUID(member) for member in shares)
+    settlements = await db.execute(
+        select(Settlement.payer_id, Settlement.payee_id).where(
+            or_(Settlement.payer_id == current_user_id, Settlement.payee_id == current_user_id)
+        )
+    )
+    for payer_id, payee_id in settlements:
+        known.update((payer_id, payee_id))
+    stmt = select(User).where(User.id.in_(known)).order_by(User.name, User.id)
     res = await db.execute(stmt)
     users = [u for u in res.scalars().all() if u.id != current_user_id]
 
     tones = ["primary", "blue", "green", "sand"]
     out: list[PersonResponse] = []
-    for i, u in enumerate(users):
+    for u in users:
         name_parts = u.name.split()
         initials = "".join(p[0].upper() for p in name_parts[:2]) if name_parts else "U"
-        tone = tones[i % len(tones)]
+        tone = tones[u.id.int % len(tones)]  # the same person keeps the same colour
         out.append(
             PersonResponse(
                 id=u.id,

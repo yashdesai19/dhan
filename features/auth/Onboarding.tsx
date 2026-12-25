@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,16 +17,10 @@ import {
   TextButton,
   TransactionRow,
 } from '@/components';
-import { useBudgets, useGoals } from '@/data/queries';
-import { useMoneyData, useToday } from '@/features/shared/hooks';
 import { useSessionStore } from '@/store/session';
 import { layout, space, useColors } from '@/theme';
-import { budgetStatus } from '@/utils/budget';
-import { describeTransaction } from '@/utils/describe';
 import { inr } from '@/utils/format';
-import { goalProgress } from '@/utils/goals';
-import { sortNewestFirst, spendingBreakdown } from '@/utils/summary';
-import { monthName } from '@/utils/dates';
+import { BUDGET, ENTRIES, GOAL, SPENDING } from './sample';
 
 const PAGES = [
   {
@@ -44,98 +38,61 @@ const PAGES = [
 ] as const;
 
 function PageVisual({ index }: { index: number }) {
-  const { today, month } = useToday();
-  const { transactions, categories, accounts } = useMoneyData('all');
-  const budgets = useBudgets().data ?? [];
-  const goals = useGoals().data ?? [];
-
-  const content = useMemo(() => {
-    if (index === 0) {
-      const pick = sortNewestFirst(transactions)
-        .filter((t) => t.date === today || t.categoryId === 'salary')
-        .slice(0, 3);
-      return (
-        <>
-          <ListCard>
-            {pick.map((t) => (
-              <TransactionRow key={t.id} view={describeTransaction(t, categories, accounts, { today: '' })} />
-            ))}
-          </ListCard>
-          <View style={styles.center}>
-            <Pill label="Saved in 3 taps" tone="primary" />
-          </View>
-        </>
-      );
-    }
-    if (index === 1) {
-      const b = spendingBreakdown(transactions, month, categories);
-      return (
-        <Card>
-          <Text variant="meta" color="muted">
-            {monthName(month, true)} spending
-          </Text>
-          <Money amount={b.total} size="sm" />
-          <SegmentedBar slices={b.slices} height={14} legendMode="percent" />
-        </Card>
-      );
-    }
-    const status = budgetStatus(
-      budgets.find((x) => x.month === month),
-      transactions,
-      month,
-      today,
-    );
-    const food = status?.categories.find((x) => x.categoryId === 'food');
-    const transport = status?.categories.find((x) => x.categoryId === 'transport');
-    const trip = goals.find((g) => g.id === 'kerala');
-    const tp = trip ? goalProgress(trip, today) : null;
-    return (
+  const page =
+    index === 0 ? (
+      <>
+        <ListCard>
+          {ENTRIES.map((e) => (
+            <TransactionRow key={e.title} view={e} />
+          ))}
+        </ListCard>
+        <View style={styles.center}>
+          <Pill label="Saved in 3 taps" tone="primary" />
+        </View>
+      </>
+    ) : index === 1 ? (
+      <Card>
+        <Text variant="meta" color="muted">
+          This month’s spending
+        </Text>
+        <Money amount={SPENDING.total} size="sm" />
+        <SegmentedBar slices={SPENDING.slices} height={14} legendMode="percent" />
+      </Card>
+    ) : (
       <>
         <Card>
-          {food ? (
-            <>
-              <View style={styles.between}>
-                <Text variant="small">Food budget</Text>
-                <Text variant="small" tabular>
-                  <Text variant="small" weight="semibold">
-                    {inr(food.spent)}
-                  </Text>
-                  <Text variant="small" color="muted">{` / ${inr(food.limit)}`}</Text>
-                </Text>
-              </View>
-              <ProgressBar value={food.pct} height={8} />
-            </>
-          ) : null}
-          {transport ? (
-            <>
-              <View style={styles.between}>
-                <Text variant="small">Transport</Text>
-                <Text variant="small" color="warnText" tabular>
-                  {transport.pct}%
-                </Text>
-              </View>
-              <ProgressBar value={transport.pct} tone="warn" height={8} />
-            </>
-          ) : null}
+          <View style={styles.between}>
+            <Text variant="small">Food budget</Text>
+            <Text variant="small" tabular>
+              <Text variant="small" weight="semibold">
+                {inr(BUDGET.spent)}
+              </Text>
+              <Text variant="small" color="muted">{` / ${inr(BUDGET.limit)}`}</Text>
+            </Text>
+          </View>
+          <ProgressBar value={BUDGET.pct} height={8} />
+          <View style={styles.between}>
+            <Text variant="small">Transport</Text>
+            <Text variant="small" color="warnText" tabular>
+              {`${BUDGET.transportPct}%`}
+            </Text>
+          </View>
+          <ProgressBar value={BUDGET.transportPct} tone="warn" height={8} />
         </Card>
-        {trip && tp ? (
-          <Card>
-            <View style={styles.ringRow}>
-              <ProgressRing value={tp.pct} size={76} stroke={8} />
-              <View style={styles.gap4}>
-                <Text variant="section">{trip.name}</Text>
-                <Text variant="small" color="muted">
-                  {`${inr(tp.saved)} of ${inr(trip.target)} · ${tp.pct}%`}
-                </Text>
-              </View>
+        <Card>
+          <View style={styles.ringRow}>
+            <ProgressRing value={GOAL.pct} size={76} stroke={8} />
+            <View style={styles.gap4}>
+              <Text variant="section">{GOAL.name}</Text>
+              <Text variant="small" color="muted">
+                {`${inr(GOAL.saved)} of ${inr(GOAL.target)} · ${GOAL.pct}%`}
+              </Text>
             </View>
-          </Card>
-        ) : null}
+          </View>
+        </Card>
       </>
     );
-  }, [index, transactions, categories, accounts, budgets, goals, today, month]);
-
-  return <View style={styles.visual}>{content}</View>;
+  return <View style={styles.visual}>{page}</View>;
 }
 
 export function OnboardingScreen() {

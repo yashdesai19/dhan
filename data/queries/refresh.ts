@@ -18,6 +18,13 @@ export function refreshMoney(qc: QueryClient, ...dates: (string | undefined)[]) 
   return refresh(qc, 'transactions', 'accounts', ...(past ? (['history'] as const) : []));
 }
 
+/** After a group expense comes or goes: the one you paid is an entry in your account too. */
+export const refreshSplits = (qc: QueryClient, date?: string) =>
+  Promise.all([refresh(qc, 'groupExpenses'), refreshMoney(qc, date)]);
+
+/** After an account changes. Net worth at each past month end is worked back from the balances. */
+export const refreshAccounts = (qc: QueryClient) => refresh(qc, 'accounts', 'history');
+
 /** Everything that hides or shows a book's money. */
 export const refreshBook = (qc: QueryClient) =>
-  refresh(qc, 'books', 'accounts', 'transactions', 'recurring', 'history', 'notifications', 'insights');
+  refresh(qc, 'books', 'accounts', 'transactions', 'recurring', 'history');

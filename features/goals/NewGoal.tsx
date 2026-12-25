@@ -2,12 +2,21 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
-import { Banner, Button, ChipGroup, Screen, SectionLabel, StickyFooter, TextField, TopBar } from '@/components';
+import {
+  Banner,
+  Button,
+  ChipGroup,
+  Screen,
+  SectionLabel,
+  StickyFooter,
+  TextField,
+  TopBar,
+} from '@/components';
 import { useCreateGoal } from '@/data/queries';
 import { useToday } from '@/features/shared/hooks';
 import { useToastStore } from '@/store/ui';
 import { space } from '@/theme';
-import { groupIN } from '@/utils/format';
+import { rupeeText, rupeeValue } from '@/utils/keypad';
 
 const HORIZONS = [
   { value: '3', label: '3 months' },
@@ -50,7 +59,7 @@ export function NewGoalScreen() {
     create.mutate(
       {
         name,
-        target: Number(target.replace(/[^\d]/g, '') || '0'),
+        target: rupeeValue(target),
         targetDate: monthsAhead(today, Number(horizon)),
         icon,
       },
@@ -75,20 +84,23 @@ export function NewGoalScreen() {
             label="Create goal"
             onPress={save}
             loading={create.isPending}
-            disabled={!name.trim() || !target.replace(/[^\d]/g, '')}
+            disabled={!name.trim() || !(rupeeValue(target) > 0)}
           />
         </StickyFooter>
       }
     >
       <TopBar variant="modal" title="New goal" />
-      <TextField label="What are you saving for?" value={name} onChangeText={setName} placeholder="New laptop" />
+      <TextField
+        label="What are you saving for?"
+        value={name}
+        onChangeText={setName}
+        placeholder="New laptop"
+      />
       <TextField
         label="Target amount"
         value={target}
-        onChangeText={(v) =>
-          setTarget(v.replace(/[^\d]/g, '') ? `₹${groupIN(Number(v.replace(/[^\d]/g, '')))}` : '')
-        }
-        keyboardType="number-pad"
+        onChangeText={(v) => setTarget(rupeeText(v))}
+        keyboardType="decimal-pad"
         placeholder="₹0"
       />
       <View style={styles.gap10}>

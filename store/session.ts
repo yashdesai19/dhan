@@ -17,7 +17,6 @@ interface SessionStore {
   signOut: () => void;
   lock: () => void;
   unlock: () => void;
-  setHydrated: () => void;
 }
 
 export const useSessionStore = create<SessionStore>()(
@@ -32,7 +31,6 @@ export const useSessionStore = create<SessionStore>()(
       signOut: () => set({ signedIn: false, locked: false }),
       lock: () => set({ locked: true }),
       unlock: () => set({ locked: false }),
-      setHydrated: () => set({ hydrated: true }),
     }),
     {
       name: 'dhan.session',
@@ -41,7 +39,8 @@ export const useSessionStore = create<SessionStore>()(
       onRehydrateStorage: () => (state) => {
         // A browser forgets its login with the tab; don't open the app as if still signed in
         if (Platform.OS === 'web' && state?.signedIn && !hasBrowserSession()) state.signOut();
-        state?.setHydrated();
+        // Even when the phone's storage couldn't be read: the app must still open, at Log in
+        useSessionStore.setState({ hydrated: true });
       },
     },
   ),

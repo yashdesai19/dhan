@@ -20,15 +20,24 @@ import {
 } from '@/components';
 import { useBudgets, useRecurring, useReplaceBudget } from '@/data/queries';
 import { useActiveBook, useMoneyData, useScopedHistory, useToday } from '@/features/shared/hooks';
+import { LoadError } from '@/features/shared/LoadError';
 import { useToastStore } from '@/store/ui';
 import { iconSize, space } from '@/theme';
 import { PERSONAL_BOOK_ID } from '@/utils/books';
-import { budgetStatus, suggestBudget, topByAverage, type CategoryBudgetStatus } from '@/utils/budget';
+import { monthBudget, suggestBudget, topByAverage, type CategoryBudgetStatus } from '@/utils/budget';
 import { categoriesOf } from '@/utils/categories';
-import { dayMonth, monthName, monthOf, shiftMonth } from '@/utils/dates';
-import { inr, listNames, plural } from '@/utils/format';
+import { dayMonth, monthName, monthOf, monthYear, shiftMonth } from '@/utils/dates';
+import { inr, inrExact, listNames, plural } from '@/utils/format';
 
-function MonthSwitch({ month, onChange }: { month: string; onChange: (m: string) => void }) {
+function MonthSwitch({
+  month,
+  current,
+  onChange,
+}: {
+  month: string;
+  current: string;
+  onChange: (m: string) => void;
+}) {
   return (
     <View style={styles.monthRow}>
       <IconButton
@@ -38,7 +47,7 @@ function MonthSwitch({ month, onChange }: { month: string; onChange: (m: string)
         onPress={() => onChange(shiftMonth(month, -1))}
       />
       <Text variant="small" weight="medium">
-        {monthName(month, true)}
+        {month.slice(0, 4) === current.slice(0, 4) ? monthName(month, true) : monthYear(month)}
       </Text>
       <IconButton
         variant="bare"
@@ -108,21 +117,24 @@ export function BudgetScreen() {
   const show = useToastStore((s) => s.show);
 
   const status = useMemo(
-    () =>
-      budgetStatus(
-        budgets.data?.find((b) => b.month === month),
-        money.transactions,
-        month,
-        today,
-      ),
+    () => monthBudget(budgets.data, money.transactions, month, today),
     [budgets.data, money.transactions, month, today],
   );
   const suggestion = useMemo(() => {
     const closed = history.data ?? [];
     const mine = categoriesOf(money.categories, PERSONAL_BOOK_ID, 'expense').map((c) => c.id);
-    const top = topByAverage(closed, money.transactions, mine, current);
-    return suggestBudget(closed, money.transactions, top, current);
-  }, [history.data, money.categories, money.transactions, current]);
+    const top = topByAverage(closed, money.transactions, mine, current, today);
+    return suggestBudget(closed, money.transactions, top, current, today);
+  }, [history.data, money.categories, money.transactions, current, today]);
+  /** The last month before this one that had a budget: limits are kept per month. */
+  const before = useMemo(() => {
+    const mine = categoriesOf(money.categories, PERSONAL_BOOK_ID, 'expense');
+    return (budgets.data ?? [])
+      .filter((b) => b.month < month)
+      .map((b) => ({ ...b, categories: b.categories.filter((c) => mine.some((m) => m.id === c.categoryId)) }))
+      .filter((b) => b.categories.length > 0)
+      .sort((a, b) => b.month.localeCompare(a.month))[0];
+  }, [budgets.data, money.categories, month]);
 
   if (money.loading || budgets.isPending) {
     return (
@@ -141,76 +153,128 @@ export function BudgetScreen() {
       <Text variant="title" accessibilityRole="header">
         Budget
       </Text>
-      <MonthSwitch month={month} onChange={setMonth} />
+      <MonthSwitch month={month} current={current} onChange={setMonth} />
     </View>
   );
+  const refresh = {
+    refreshing: money.refreshing || budgets.isRefetching,
+    onRefresh: () => void Promise.all([money.refetch(), budgets.refetch(), recurring.refetch()]),
+  };
 
-  if (!status) {
+  if (budgets.isLoadingError) {
     return (
       <Screen top="tab" bottom="tabs" gap={space[18]}>
         {header}
-        <EmptyState
-          icon="pie"
-          title="Set your first budget"
-          body="A monthly limit lets DHAN warn you before you overspend, not after."
-        />
-        <Card>
-          <View style={styles.sugHead}>
-            <Icon name="sparkle" size={iconSize.lg} color="primary" />
-            <Text variant="small" weight="semibold">
-              Suggested for you
-            </Text>
-          </View>
-          {suggestion.total > 0 ? (
-            <>
-              <Money amount={suggestion.total} size="sm" />
-              <Text variant="small" color="muted">
-                {`Based on your last 3 months, with 10% breathing room. Split across ${listNames(
-                  Object.entries(suggestion.split)
-                    .sort((a, b) => b[1] - a[1])
-                    .map(([id]) => catName(id)),
-                )}.`}
-              </Text>
-            </>
-          ) : (
-            <Text variant="small" color="muted">
-              Add a few expenses and DHAN will suggest a limit from your spending. Or set one yourself now.
-            </Text>
-          )}
-          <View style={styles.row10}>
-            {suggestion.total > 0 && (
-              <Button
-                label={`Use ${inr(suggestion.total)}`}
-                size="sm"
-                grow
-                loading={replace.isPending}
-                onPress={() =>
-                  replace.mutate(
-                    Object.entries(suggestion.split).map(([categoryId, limit]) => ({
-                      categoryId,
-                      limit,
-                      rollover: false,
-                      warnAtPercent: 90,
-                    })),
-                    { onSuccess: () => show({ message: `Budget set · ${inr(suggestion.total)} a month` }) },
-                  )
-                }
-              />
-            )}
-            <Button
-              label={suggestion.total > 0 ? 'Set my own' : 'Set a budget'}
-              kind={suggestion.total > 0 ? 'secondary' : 'primary'}
-              size="sm"
-              grow
-              onPress={() => router.push({ pathname: '/budget/new/edit', params: { month } })}
-            />
-          </View>
-        </Card>
+        <LoadError what="your budgets" onRetry={() => void budgets.refetch()} />
       </Screen>
     );
   }
 
-  const warn = status.categories.find((c) => c.tone !== 'ok');
+  if (!status) {
+    const setLimits = (cats: Parameters<typeof replace.mutate>[0], total: number) =>
+      replace.mutate(cats, {
+        onSuccess: () => show({ message: `Budget set · ${inr(total)} a month` }),
+      });
+    const beforeTotal = before?.categories.reduce((s, c) => s + c.limit, 0) ?? 0;
+    const past = month < current;
+    return (
+      <Screen top="tab" bottom="tabs" gap={space[18]} refresh={refresh}>
+        {header}
+        <EmptyState
+          icon="pie"
+          title={past || before ? `No budget for ${monthName(month, true)}` : 'Set your first budget'}
+          body={
+            past
+              ? 'There was no limit that month, so there’s nothing to compare.'
+              : 'A monthly limit lets DHAN warn you before you overspend, not after.'
+          }
+        />
+        {replace.error ? (
+          <Banner icon="alert" tone="error">
+            {replace.error.message}
+          </Banner>
+        ) : null}
+        {before && !past ? (
+          <Card>
+            <Text variant="small" weight="semibold">
+              {`Your ${monthName(before.month, true)} budget`}
+            </Text>
+            <Money amount={beforeTotal} size="sm" />
+            <Text variant="small" color="muted">
+              {listNames(before.categories.map((c) => `${catName(c.categoryId)} ${inr(c.limit)}`))}
+            </Text>
+            <Button
+              label={`Same as ${monthName(before.month, true)}`}
+              size="sm"
+              loading={replace.isPending}
+              onPress={() => setLimits(before.categories, beforeTotal)}
+            />
+          </Card>
+        ) : null}
+        {past ? null : (
+          <Card>
+            <View style={styles.sugHead}>
+              <Icon name="sparkle" size={iconSize.lg} color="primary" />
+              <Text variant="small" weight="semibold">
+                Suggested for you
+              </Text>
+            </View>
+            {suggestion.total > 0 ? (
+              <>
+                <Money amount={suggestion.total} size="sm" />
+                <Text variant="small" color="muted">
+                  {`Based on what you usually spend, with 10% breathing room. Split across ${listNames(
+                    Object.entries(suggestion.split)
+                      .sort((a, b) => b[1] - a[1])
+                      .map(([id]) => catName(id)),
+                  )}.`}
+                </Text>
+              </>
+            ) : (
+              <Text variant="small" color="muted">
+                Add a few expenses and DHAN will suggest a limit from your spending. Or set one yourself now.
+              </Text>
+            )}
+            <View style={styles.row10}>
+              {suggestion.total > 0 && (
+                <Button
+                  label={`Use ${inr(suggestion.total)}`}
+                  size="sm"
+                  grow
+                  kind={before ? 'secondary' : 'primary'}
+                  loading={replace.isPending}
+                  onPress={() =>
+                    setLimits(
+                      Object.entries(suggestion.split).map(([categoryId, limit]) => ({
+                        categoryId,
+                        limit,
+                        rollover: false,
+                        warnAtPercent: 90,
+                      })),
+                      suggestion.total,
+                    )
+                  }
+                />
+              )}
+              <Button
+                label={suggestion.total > 0 ? 'Set my own' : 'Set a budget'}
+                kind={suggestion.total > 0 ? 'secondary' : 'primary'}
+                size="sm"
+                grow
+                onPress={() => router.push({ pathname: '/budget/new/edit', params: { month } })}
+              />
+            </View>
+          </Card>
+        )}
+      </Screen>
+    );
+  }
+
+  const isCurrent = month === current;
+  const warn = isCurrent
+    ? (status.categories.find((c) => c.tone === 'over') ?? status.categories.find((c) => c.tone === 'warn'))
+    : undefined;
+  const carried = status.categories.reduce((s, c) => s + c.carried, 0);
   const catIcon = (id: string) => money.categories.find((c) => c.id === id)?.icon ?? 'tag';
   const rest =
     status.daysLeft === 1 ? 'the rest of the month' : `the next ${plural(status.daysLeft, 'day', 'days')}`;
@@ -219,20 +283,17 @@ export function BudgetScreen() {
       .filter((r) => r.categoryId === id && r.kind !== 'subscription' && r.kind !== 'income')
       .sort((a, b) => a.nextDate.localeCompare(b.nextDate))[0];
   const noteFor = (s: CategoryBudgetStatus) => {
-    if (s.tone === 'over') return `${inr(-s.left)} over`;
+    if (s.tone === 'over') return `${inrExact(-s.left)} over`;
+    if (!isCurrent) return `${inr(s.left)} left`;
     if (s.tone === 'warn') return `${inr(s.left)} left · slow down a little`;
     const due = dueFor(s.categoryId);
-    return due && monthOf(due.nextDate) === shiftMonth(month, 1)
+    return due && monthOf(due.nextDate) <= shiftMonth(month, 1)
       ? `${inr(s.left)} left · ${due.name} due ${dayMonth(due.nextDate)}`
       : `${inr(s.left)} left`;
   };
 
   return (
-    <Screen
-      top="tab"
-      bottom="tabs"
-      refresh={{ refreshing: money.refreshing, onRefresh: () => void money.refetch() }}
-    >
+    <Screen top="tab" bottom="tabs" refresh={refresh}>
       {header}
       {book === PERSONAL_BOOK_ID ? null : (
         <Banner icon="info" tone="neutral">
@@ -241,22 +302,27 @@ export function BudgetScreen() {
       )}
       <View style={styles.gap12}>
         <View style={styles.leftRow}>
-          <Money amount={Math.max(0, status.left)} size="hero" />
+          <Money amount={Math.abs(status.left)} size="hero" color={status.left < 0 ? 'expense' : 'ink'} />
           <Text variant="body" color="muted">
-            {status.left >= 0 ? 'left to spend' : 'over budget'}
+            {status.left < 0 ? 'over budget' : month < current ? 'left at the end' : 'left to spend'}
           </Text>
         </View>
         <ProgressBar
           value={status.pct}
           height={10}
-          tone={status.pct > 100 ? 'expense' : 'primary'}
+          tone={status.left < 0 ? 'expense' : 'primary'}
           accessibilityLabel={`${status.pct} percent of budget used`}
         />
         <View style={styles.between}>
           <Text variant="meta" color="muted" tabular>{`${inr(status.spent)} spent`}</Text>
           <Text variant="meta" color="muted" tabular>{`${inr(status.limit)} budget`}</Text>
         </View>
-        {month === current ? (
+        {carried > 0 ? (
+          <Text variant="meta" color="muted">
+            {`With ${inr(carried)} left over from ${monthName(shiftMonth(month, -1), true)}`}
+          </Text>
+        ) : null}
+        {isCurrent && status.left > 0 ? (
           <Text variant="small">
             {`${plural(status.daysLeft, 'day', 'days')} to go · about `}
             <Text variant="small" weight="semibold">{`${inr(status.perDay)} a day`}</Text>
@@ -267,8 +333,8 @@ export function BudgetScreen() {
       {warn ? (
         <Banner icon="alert" tone="warn">
           {warn.tone === 'over'
-            ? `${catName(warn.categoryId)} is over by ${inr(-warn.left)} this month.`
-            : `${catName(warn.categoryId)} is at ${warn.pct}%. Only ${inr(warn.left)} left for ${rest}.`}
+            ? `${catName(warn.categoryId)} is over by ${inrExact(-warn.left)} this month.`
+            : `${catName(warn.categoryId)} is at ${warn.pct}%. ${warn.left > 0 ? `Only ${inr(warn.left)}` : 'Nothing'} left for ${rest}.`}
         </Banner>
       ) : null}
       <ListCard>
@@ -279,7 +345,7 @@ export function BudgetScreen() {
             name={catName(s.categoryId)}
             icon={catIcon(s.categoryId)}
             note={noteFor(s)}
-            onPress={() => router.push(`/budget/${s.categoryId}`)}
+            onPress={() => router.push({ pathname: `/budget/${s.categoryId}`, params: { month } })}
           />
         ))}
       </ListCard>

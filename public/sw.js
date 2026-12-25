@@ -23,8 +23,12 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put('/index.html', copy));
+          // Only the app itself: an error page, or a file such as /legal/terms.html, must not take
+          // its place offline
+          if (res.ok && !url.pathname.includes('.')) {
+            const copy = res.clone();
+            event.waitUntil(caches.open(CACHE).then((c) => c.put('/index.html', copy)));
+          }
           return res;
         })
         .catch(() => caches.match('/index.html')),

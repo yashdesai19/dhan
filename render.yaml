@@ -26,24 +26,20 @@ services:
       # Render can't reach it). Set in the dashboard, never committed.
       - key: DATABASE_URL
         sync: false
-      # The mobile app doesn't send an Origin; this only has to be an explicit list
+      # The mobile app doesn't send an Origin, but the web app below does: without its address
+      # here, browsers block every request it makes
       - key: FASTAPI_CORS_ORIGINS
-        value: https://dhan-api.onrender.com
+        value: https://dhan-web.onrender.com
       # Requests reach the app through Render's proxy: take the client address from it, so
       # login rate limits apply per person rather than to everyone at once
       - key: FORWARDED_ALLOW_IPS
         value: "*"
       - key: DEFAULT_TIMEZONE
         value: Asia/Kolkata
-      # Password reset emails: any SMTP service (Brevo, Resend, Gmail app password). Set in the
-      # dashboard; without SMTP_HOST nobody can reset a forgotten password.
-      - key: SMTP_HOST
-        sync: false
-      - key: SMTP_PORT
-        value: "587"
-      - key: SMTP_USER
-        sync: false
-      - key: SMTP_PASSWORD
+      # Password reset emails, sent through Brevo's web API: the free plan blocks the SMTP ports.
+      # Set both in the dashboard; without them nobody can reset a forgotten password. MAIL_FROM
+      # is a sender address verified in Brevo.
+      - key: BREVO_API_KEY
         sync: false
       - key: MAIL_FROM
         sync: false

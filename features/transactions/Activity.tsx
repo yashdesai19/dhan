@@ -18,7 +18,8 @@ import {
 } from '@/components';
 import { useTopPadding } from '@/components/navigation/Screen';
 import { useMoneyData, useToday } from '@/features/shared/hooks';
-import { useFiltersStore, applyFilters, defaultFilters, inRange, type QuickFilter } from '@/store/filters';
+import { LoadError } from '@/features/shared/LoadError';
+import { useFiltersStore, applyFilters, defaultFilters, type QuickFilter } from '@/store/filters';
 import { useHighlightStore } from '@/store/ui';
 import { iconSize, layout, radius, space, useColors } from '@/theme';
 import type { Transaction } from '@/types/domain';
@@ -86,7 +87,8 @@ export function ActivityScreen() {
     const list = applyFilters(money.transactions, filters, today);
     const groups = groupByDay(list);
     return {
-      totals: totalsOf(inRange(money.transactions, filters.range, today)),
+      // Of what the Filters sheet leaves; the chips only choose which kind of entry is listed
+      totals: totalsOf(applyFilters(money.transactions, { ...filters, quick: 'All' }, today)),
       sections: groups.map<Section>((g) => ({
         title: dayHeading(g.date, today),
         data: g.items.map((t) => ({
@@ -100,6 +102,15 @@ export function ActivityScreen() {
   const open = useCallback((id: string) => router.push(`/transactions/${id}`), [router]);
 
   if (money.loading) return <ActivityLoading />;
+
+  if (money.error) {
+    return (
+      <Screen top="tab" bottom="tabs">
+        <TopBar variant="tab" title="Activity" />
+        <LoadError what="your transactions" onRetry={() => void money.refetch()} />
+      </Screen>
+    );
+  }
 
   if (money.transactions.length === 0) {
     return (
@@ -148,7 +159,7 @@ export function ActivityScreen() {
       <View style={styles.between}>
         <Touchable
           onPress={() => router.push('/transactions/filters')}
-          accessibilityLabel={`${monthYear(month)}, change date range`}
+          accessibilityLabel={`${filters.range === 'This month' ? monthYear(month) : filters.range}, change date range`}
           style={styles.month}
         >
           <Text variant="body" weight="semibold">

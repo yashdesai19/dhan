@@ -7,8 +7,6 @@ import {
   Banner,
   Card,
   Divider,
-  EmptyState,
-  Button,
   Icon,
   IconButton,
   Money,
@@ -23,22 +21,16 @@ import {
   TransactionRow,
   type IconName,
 } from '@/components';
-import {
-  useBudgets,
-  useGroupExpenses,
-  useInsights,
-  useNotifications,
-  usePeople,
-  useSettlements,
-  useUser,
-} from '@/data/queries';
+import { useBudgets, useGroupExpenses, usePeople, useSettlements, useUser } from '@/data/queries';
 import { BookSwitcher } from '@/features/shared/BookSwitcher';
 import { useActiveBook, useMoneyData, useToday } from '@/features/shared/hooks';
+import { LoadError } from '@/features/shared/LoadError';
+import { useNotifications } from '@/features/shared/useNotifications';
 import { usePrefsStore } from '@/store/prefs';
 import { useHighlightStore } from '@/store/ui';
 import { iconSize, radius, size, space, useColors, type ColorName } from '@/theme';
 import { PERSONAL_BOOK_ID } from '@/utils/books';
-import { budgetStatus } from '@/utils/budget';
+import { monthBudget } from '@/utils/budget';
 import { dayMonth, fullDate, monthName } from '@/utils/dates';
 import { describeTransaction } from '@/utils/describe';
 import { inr, plural } from '@/utils/format';
@@ -119,15 +111,15 @@ export function HomeScreen() {
   const groupExpenses = useGroupExpenses();
   const settlements = useSettlements();
   const people = usePeople();
-  const insights = useInsights();
-  const notifications = useNotifications();
+  const { unread } = useNotifications();
   const user = useUser();
   const hideBalances = usePrefsStore((s) => s.hideBalances);
-  const [revealed, setRevealed] = useState(!hideBalances);
+  const [revealed, setRevealed] = useState(false);
+  // Switching the setting off and on again hides the balance again
+  if (revealed && !hideBalances) setRevealed(false);
   const highlightId = useHighlightStore((s) => s.id);
   const setHighlight = useHighlightStore((s) => s.set);
 
-  useEffect(() => setRevealed(!hideBalances), [hideBalances]);
   useEffect(() => {
     if (!highlightId) return;
     const t = setTimeout(() => setHighlight(null), 5000);
@@ -139,14 +131,9 @@ export function HomeScreen() {
     const balance = netBalance(accounts);
     const totals = monthTotals(transactions, month);
     const breakdown = spendingBreakdown(transactions, month, categories);
-    const budget = budgetStatus(
-      budgets.data?.find((b) => b.month === month),
-      transactions,
-      month,
-      today,
-    );
+    const budget = monthBudget(budgets.data, transactions, month, today);
     const pos = overallPosition(groupExpenses.data ?? [], settlements.data ?? [], 'me');
-    const name = (id: string) => people.data?.find((p) => p.id === id)?.name ?? id;
+    const name = (id: string) => people.data?.find((p) => p.id === id)?.name ?? 'Former member';
     const owe = Object.entries(pos.byPerson)
       .filter(([, v]) => v < 0)
       .map(([id]) => name(id));
@@ -161,24 +148,11 @@ export function HomeScreen() {
   if (money.error) {
     return (
       <Screen top="home" bottom="tabs">
-        <EmptyState
-          icon="wifioff"
-          title="Couldn’t load your dashboard"
-          body="Your transactions are safe on this phone. Check your connection and try again."
-        >
-          <Button
-            label="Try again"
-            kind="secondary"
-            icon="repeat"
-            size="sm"
-            onPress={() => void money.refetch()}
-          />
-        </EmptyState>
+        <LoadError what="your dashboard" onRetry={() => void money.refetch()} />
       </Screen>
     );
   }
 
-  const unread = notifications.data?.some((n) => n.unread) ?? false;
   const firstName = user.data?.name.split(' ')[0] ?? '';
   const { balance, totals, breakdown, budget, pos, owe, owed, recent } = view;
   const joinNames = (xs: string[]) =>
@@ -188,7 +162,17 @@ export function HomeScreen() {
     <Screen
       top="home"
       bottom="tabs"
-      refresh={{ refreshing: money.refreshing, onRefresh: () => void money.refetch() }}
+      refresh={{
+        refreshing: money.refreshing,
+        onRefresh: () =>
+          void Promise.all([
+            money.refetch(),
+            budgets.refetch(),
+            groupExpenses.refetch(),
+            settlements.refetch(),
+            people.refetch(),
+          ]),
+      }}
     >
       <View style={styles.header}>
         <Avatar initials={user.data?.initials ?? ''} soft size="xxl" />
@@ -208,7 +192,7 @@ export function HomeScreen() {
         <IconButton
           icon="bell"
           accessibilityLabel={unread ? 'Notifications, unread' : 'Notifications'}
-          badge={unread}
+          badge={unread > 0}
           onPress={() => router.push('/notifications')}
         />
       </View>
@@ -219,7 +203,7 @@ export function HomeScreen() {
         <Text variant="small" color="muted">
           {`Total balance · ${plural(balance.count, 'account', 'accounts')}`}
         </Text>
-        {revealed ? (
+        {revealed || !hideBalances ? (
           <Money
             amount={balance.total}
             size="hero"
@@ -287,12 +271,13 @@ export function HomeScreen() {
         ))}
       </View>
 
-      {/* From this book's own totals: the server-wide insight mixes in every book's money */}
-      {insights.data && (totals.income > 0 || totals.spent > 0) ? (
+      {totals.income > 0 || totals.spent > 0 ? (
         <Banner icon="sparkle">
-          {totals.income > 0
-            ? `You’ve kept ${inr(Math.max(0, totals.income - totals.spent))} of ${inr(totals.income)} earned this month.`
-            : `You’ve spent ${inr(totals.spent)} so far this month.`}
+          {totals.income === 0
+            ? `You’ve spent ${inr(totals.spent)} so far this month.`
+            : totals.spent > totals.income
+              ? `You’ve spent ${inr(totals.spent - totals.income)} more than you earned this month.`
+              : `You’ve kept ${inr(totals.income - totals.spent)} of ${inr(totals.income)} earned this month.`}
         </Banner>
       ) : null}
 
@@ -315,7 +300,7 @@ export function HomeScreen() {
             <Divider />
             <Touchable
               onPress={() => router.navigate('/budget')}
-              accessibilityLabel={`Monthly budget, ${inr(budget.spent)} of ${inr(budget.limit)}, ${inr(budget.left)} left`}
+              accessibilityLabel={`Monthly budget, ${inr(budget.spent)} of ${inr(budget.limit)}, ${inr(Math.abs(budget.left))} ${budget.left < 0 ? 'over' : 'left'}`}
               style={styles.gap8}
             >
               <View style={styles.between}>
@@ -327,9 +312,9 @@ export function HomeScreen() {
                   <Text variant="small" color="muted">{` / ${inr(budget.limit)}`}</Text>
                 </Text>
               </View>
-              <ProgressBar value={budget.pct} height={8} />
+              <ProgressBar value={budget.pct} height={8} tone={budget.left < 0 ? 'expense' : 'primary'} />
               <Text variant="meta" color="muted">
-                {`${inr(budget.left)} left · ${plural(budget.daysLeft, 'day', 'days')} to go`}
+                {`${inr(Math.abs(budget.left))} ${budget.left < 0 ? 'over' : 'left'} · ${plural(budget.daysLeft, 'day', 'days')} to go`}
               </Text>
             </Touchable>
           </>

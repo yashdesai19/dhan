@@ -45,7 +45,7 @@ export function LockScreen() {
     if (busy.current) return;
     busy.current = true;
     try {
-      if (!(await confirmOwner())) {
+      if (!(await confirmOwner().catch(() => false))) {
         setFailed(true);
         return;
       }

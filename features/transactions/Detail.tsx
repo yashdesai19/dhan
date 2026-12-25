@@ -20,11 +20,11 @@ import {
 import { useBudgets } from '@/data/queries';
 import { useActiveBook, useMoneyData, useToday } from '@/features/shared/hooks';
 import { space } from '@/theme';
-import { budgetStatus } from '@/utils/budget';
+import { monthBudget } from '@/utils/budget';
 import { bookOf } from '@/utils/categories';
-import { dayLabel, time12 } from '@/utils/dates';
+import { dayLabel, monthName, monthOf, time12 } from '@/utils/dates';
 import { describeTransaction } from '@/utils/describe';
-import { inr, plural } from '@/utils/format';
+import { inr, inrExact, plural } from '@/utils/format';
 
 function Row({
   icon,
@@ -90,12 +90,8 @@ export function TransactionDetailScreen() {
   const acct = money.accounts.find((a) => a.id === t.accountId);
   const to = money.accounts.find((a) => a.id === t.toAccountId);
   const book = hasBusiness && acct ? books.find((b) => b.id === bookOf(acct)) : undefined;
-  const status = budgetStatus(
-    budgets.data?.find((b) => b.month === month),
-    money.transactions,
-    month,
-    today,
-  );
+  const itsMonth = monthOf(t.date);
+  const status = monthBudget(budgets.data, money.transactions, itsMonth, today);
   const catBudget =
     t.type === 'expense' ? status?.categories.find((c) => c.categoryId === t.categoryId) : undefined;
   const typeLabel = { expense: 'Expense', income: 'Income', transfer: 'Transfer', split: 'Split' }[t.type];
@@ -127,6 +123,7 @@ export function TransactionDetailScreen() {
         </Text>
         <Money
           amount={t.amount}
+          exact
           size="hero60"
           sign={t.type === 'expense' ? 'minus' : t.type === 'income' ? 'plus' : 'none'}
           color={t.type === 'income' ? 'income' : 'ink'}
@@ -152,7 +149,7 @@ export function TransactionDetailScreen() {
           value={`${dayLabel(t.date, today)}${t.time ? `, ${time12(t.time)}` : ''}`}
         />
         {t.type === 'split' && t.lentAmount ? (
-          <Row icon="users" label="You lent" value={inr(t.lentAmount)} />
+          <Row icon="users" label="You lent" value={inrExact(t.lentAmount)} />
         ) : null}
         <Row
           icon="repeat"
@@ -165,7 +162,9 @@ export function TransactionDetailScreen() {
       {catBudget && cat ? (
         <Card gap={space[10]}>
           <View style={styles.between}>
-            <Text variant="small">{`${cat.short} this month`}</Text>
+            <Text variant="small">
+              {`${cat.short} ${itsMonth === month ? 'this month' : `in ${monthName(itsMonth, true)}`}`}
+            </Text>
             <Text variant="small" tabular>
               <Text variant="small" weight="semibold">
                 {inr(catBudget.spent)}
@@ -178,9 +177,11 @@ export function TransactionDetailScreen() {
             tone={catBudget.tone === 'ok' ? 'primary' : catBudget.tone === 'warn' ? 'warn' : 'expense'}
           />
           <Text variant="meta" color="muted">
-            {catBudget.left >= 0
-              ? `${inr(catBudget.left)} left for ${status && status.daysLeft === 1 ? 'the rest of the month' : `the next ${plural(status?.daysLeft ?? 0, 'day', 'days')}`}`
-              : `${inr(-catBudget.left)} over this month`}
+            {catBudget.left < 0
+              ? `${inrExact(-catBudget.left)} over`
+              : itsMonth !== month
+                ? `${inr(catBudget.left)} left`
+                : `${inr(catBudget.left)} left for ${status && status.daysLeft === 1 ? 'the rest of the month' : `the next ${plural(status?.daysLeft ?? 0, 'day', 'days')}`}`}
           </Text>
         </Card>
       ) : null}
@@ -193,7 +194,15 @@ export function TransactionDetailScreen() {
             icon="users"
             grow
             onPress={() =>
-              router.push({ pathname: '/add/split', params: { amount: String(t.amount), title: t.title } })
+              router.push({
+                pathname: '/add/split',
+                params: {
+                  amount: String(t.amount),
+                  title: t.title,
+                  accountId: t.accountId,
+                  replacesId: t.id,
+                },
+              })
             }
           />
           <Button

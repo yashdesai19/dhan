@@ -75,6 +75,7 @@ export interface WireTransaction {
   transaction_date: string;
   notes: string;
   status: string;
+  is_recurring?: boolean;
   split_expense_id?: string | null;
 }
 export interface WireBudget {
@@ -90,6 +91,7 @@ export interface WireGroup {
   name: string;
   description: string;
   about: string | null;
+  created_by_id?: string;
   members: { user_id: string; user_name: string }[];
   created_at: string;
 }
@@ -135,6 +137,8 @@ export interface WireRecurring {
   account_id: string;
   category_id: string | null;
   next_due_date: string;
+  anchor_day?: number | null;
+  frequency?: string;
   auto_pay?: boolean;
   status: string;
   notes: string | null;
@@ -311,7 +315,8 @@ export function toTransaction(t: WireTransaction, categories: Map<string, Catego
     date,
     time,
     note: t.notes || undefined,
-    repeats: 'never',
+    // Added by a payment that repeats
+    repeats: t.is_recurring ? 'monthly' : 'never',
   };
 }
 
@@ -321,6 +326,7 @@ export function toGroup(g: WireGroup, meId: string): Group {
     name: g.name,
     memberIds: g.members.map((m) => toMe(m.user_id, meId)),
     createdAt: localDate(g.created_at),
+    createdBy: g.created_by_id && toMe(g.created_by_id, meId),
     about: g.about || g.description || undefined,
   };
 }
@@ -376,8 +382,13 @@ export function toGoal(g: WireGoal): Goal {
 }
 
 const RECURRING_KINDS: RecurringKind[] = ['bill', 'emi', 'subscription', 'income'];
-export function toRecurring(r: WireRecurring): Recurring {
+export function toRecurring(r: WireRecurring, today: string): Recurring {
   const meta = r.metadata_json ?? {};
+  const day = r.anchor_day ?? Number(r.next_due_date.slice(8, 10));
+  // The server moves the date on when it adds an entry. A reminder adds none, so once its day has
+  // passed it is next due in the month after
+  const passed =
+    !r.auto_pay && (r.frequency ?? 'monthly') === 'monthly' && r.next_due_date.slice(0, 10) < today;
   const emi = meta.emi as { paid?: unknown; total?: unknown; remaining?: unknown } | undefined;
   return {
     id: r.id,
@@ -386,7 +397,8 @@ export function toRecurring(r: WireRecurring): Recurring {
     amount: num(r.amount),
     categoryId: r.category_id ?? '',
     accountId: r.account_id,
-    nextDate: r.next_due_date,
+    nextDate: passed ? nextDueDate(day, today) : r.next_due_date,
+    day,
     auto: r.auto_pay || undefined,
     note: r.notes || undefined,
     emi: emi ? { paid: num(emi.paid as string), total: num(emi.total as string), remaining: num(emi.remaining as string) } : undefined,

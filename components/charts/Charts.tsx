@@ -324,7 +324,7 @@ export function AreaLineChart({
         style={{ height }}
         onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}
         accessible
-        accessibilityLabel={`Net worth grew from ${inr(first)} in ${labels[0] ?? ''} to ${inr(lastV)} in ${labels.at(-1) ?? ''}`}
+        accessibilityLabel={`Net worth went from ${inr(first)} in ${labels[0] ?? ''} to ${inr(lastV)} in ${labels.at(-1) ?? ''}`}
       >
         {w > 0 ? (
           <Svg width={w} height={height}>

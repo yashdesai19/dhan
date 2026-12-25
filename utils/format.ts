@@ -29,16 +29,27 @@ export type Sign = 'auto' | 'plus' | 'minus' | 'none';
  * - none: "₹450" (absolute value)
  */
 export function inr(n: number, sign: Sign = 'auto'): string {
-  const body = `₹${groupIN(n)}`;
+  return withSign(`₹${groupIN(n)}`, Math.round(n) < 0, sign);
+}
+
+/** Rupees with their paise when there are any: "₹112.63", but "₹450". */
+export function inrExact(n: number, sign: Sign = 'auto'): string {
+  const paise = Math.round(Math.abs(n) * 100);
+  const rest = paise % 100;
+  const body = `₹${groupIN(Math.floor(paise / 100))}${rest ? `.${String(rest).padStart(2, '0')}` : ''}`;
+  return withSign(body, n < 0 && paise > 0, sign);
+}
+
+function withSign(body: string, negative: boolean, sign: Sign): string {
   switch (sign) {
     case 'plus':
-      return n < 0 ? `${MINUS}${body}` : `+${body}`;
+      return negative ? `${MINUS}${body}` : `+${body}`;
     case 'minus':
       return `${MINUS}${body}`;
     case 'none':
       return body;
     default:
-      return n < 0 ? `${MINUS}${body}` : body;
+      return negative ? `${MINUS}${body}` : body;
   }
 }
 

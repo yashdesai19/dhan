@@ -14,7 +14,7 @@ export interface Prefs {
   appLock: boolean;
   lockAfter: LockAfter;
   hideInSwitcher: boolean;
-  notify: { bills: boolean; budget: boolean; splits: boolean; ai: boolean };
+  notify: { bills: boolean; budget: boolean; splits: boolean };
   /** The book on show: 'personal', 'all' or a business book's id. */
   activeBookId: string;
 }
@@ -37,7 +37,7 @@ export const defaultPrefs: Prefs = {
   appLock: appLockAvailable,
   lockAfter: '1m',
   hideInSwitcher: true,
-  notify: { bills: true, budget: true, splits: true, ai: false },
+  notify: { bills: true, budget: true, splits: true },
   activeBookId: 'personal',
 };
 

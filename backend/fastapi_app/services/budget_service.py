@@ -10,10 +10,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from fastapi_app.core.periods import days_bounds, get_timezone
+from fastapi_app.core.periods import days_bounds, get_timezone, local_today
 from fastapi_app.models.budget import Budget
 from fastapi_app.models.category import Category
 from fastapi_app.models.transaction import Transaction
+from fastapi_app.models.user import User
 from fastapi_app.schemas.budget import (
     BudgetCreate,
     BudgetResponse,
@@ -130,6 +131,31 @@ async def build_budget_response(db: AsyncSession, budget: Budget) -> BudgetRespo
     )
 
 
+async def _refuse_duplicate(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    category_id: uuid.UUID | None,
+    month: str | None,
+    besides: uuid.UUID | None = None,
+) -> None:
+    """One budget per category and month (and one overall): two would count the limit twice."""
+    # One request at a time per user, so a double tap can't slip a second one in
+    await db.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
+    stmt = select(Budget.id).where(
+        Budget.user_id == user_id,
+        Budget.month == month,
+        Budget.category_id.is_(None) if category_id is None else Budget.category_id == category_id,
+    )
+    if besides is not None:
+        stmt = stmt.where(Budget.id != besides)
+    if (await db.execute(stmt)).first() is not None:
+        scope = "for this category" if category_id else "overall"
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"A budget {scope} already exists for month {month}.",
+        )
+
+
 async def create_budget(
     db: AsyncSession,
     user_id: uuid.UUID,
@@ -150,7 +176,7 @@ async def create_budget(
             year, m = int(parts[0]), int(parts[1])
             start_date, end_date = compute_month_range(year, m)
         else:
-            today = date.today()
+            today = local_today()
             start_date, end_date = compute_month_range(today.year, today.month)
             month_str = today.strftime("%Y-%m")
 
@@ -158,22 +184,7 @@ async def create_budget(
         month_str = start_date.strftime("%Y-%m")
 
     # 3. Check for duplicates in the same month/period
-    dup_stmt = select(Budget).where(
-        Budget.user_id == user_id,
-        Budget.month == month_str,
-    )
-    if data.category_id is not None:
-        dup_stmt = dup_stmt.where(Budget.category_id == data.category_id)
-    else:
-        dup_stmt = dup_stmt.where(Budget.category_id.is_(None))
-
-    dup_result = await db.execute(dup_stmt)
-    if dup_result.scalars().first() is not None:
-        scope = "for this category" if data.category_id else "overall"
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"A budget {scope} already exists for month {month_str}.",
-        )
+    await _refuse_duplicate(db, user_id, data.category_id, month_str)
 
     # 4. Insert new budget
     new_budget = Budget(
@@ -265,6 +276,11 @@ async def update_budget(
             detail=f"Budget '{budget_id}' not found or does not belong to user.",
         )
 
+    category_id = data.category_id or budget.category_id
+    month = data.month or budget.month
+    if (category_id, month) != (budget.category_id, budget.month):
+        await _refuse_duplicate(db, user_id, category_id, month, besides=budget.id)
+
     if data.amount is not None:
         budget.amount = data.amount
 
@@ -324,7 +340,7 @@ async def get_budget_summary(
 ) -> BudgetSummaryResponse:
     """Retrieve full monthly budget summary and category-level breakdown."""
     if not month:
-        month = date.today().strftime("%Y-%m")
+        month = local_today().strftime("%Y-%m")
 
     parts = month.split("-")
     year, m_num = int(parts[0]), int(parts[1])

@@ -6,7 +6,13 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fastapi_app.api.deps import require_admin, require_current_user
-from fastapi_app.core.rate_limit import limit_login, limit_refresh, limit_register, limit_reset
+from fastapi_app.core.rate_limit import (
+    limit_login,
+    limit_refresh,
+    limit_register,
+    limit_reset,
+    limit_reset_codes,
+)
 from fastapi_app.db.session import get_db
 from fastapi_app.models.user import User
 from fastapi_app.schemas.auth import (
@@ -160,7 +166,7 @@ async def forgot_password(
 @router.post(
     "/reset-password",
     response_model=MessageResponse,
-    dependencies=[Depends(limit_reset)],
+    dependencies=[Depends(limit_reset_codes)],
 )
 async def reset_password(
     data: ResetPasswordRequest,

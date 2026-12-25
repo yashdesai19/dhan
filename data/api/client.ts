@@ -18,6 +18,7 @@ export class ApiError extends Error {
 }
 
 const OFFLINE = 'You’re offline. Check your connection and try again.';
+const TOO_SLOW = 'DHAN is taking too long to answer. Please try again.';
 const SESSION_ENDED = 'Your session has ended. Please log in again.';
 
 let onSessionExpired: (() => void) | null = null;
@@ -34,7 +35,11 @@ async function expireSession(): Promise<void> {
 
 async function send(method: string, path: string, body: unknown, token: string | null) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  let tooSlow = false;
+  const timer = setTimeout(() => {
+    tooSlow = true;
+    controller.abort();
+  }, REQUEST_TIMEOUT_MS);
   try {
     return await fetch(`${API_URL}${path}`, {
       method,
@@ -47,8 +52,8 @@ async function send(method: string, path: string, body: unknown, token: string |
       signal: controller.signal,
     });
   } catch {
-    // DNS failure, no route, server down, or our timeout: all look the same to the user
-    throw new ApiError(OFFLINE, 'offline');
+    // DNS failure, no route, server down, or our own timeout. In every case no answer came
+    throw new ApiError(tooSlow ? TOO_SLOW : OFFLINE, 'offline');
   } finally {
     clearTimeout(timer);
   }
@@ -75,7 +80,13 @@ async function toError(res: Response): Promise<ApiError> {
     return new ApiError(text ?? 'Too many attempts. Please wait and try again.', 'limited', 429);
   }
   if (res.status >= 500) {
-    return new ApiError('Something went wrong on our side. Please try again.', 'failed', res.status);
+    // A 503 is the server saying what isn't available; other failures may carry internals
+    const reason = res.status === 503 && typeof detail === 'string' ? detail : null;
+    return new ApiError(
+      reason ?? 'Something went wrong on our side. Please try again.',
+      'failed',
+      res.status,
+    );
   }
   if (res.status === 404) return new ApiError(text ?? 'That no longer exists.', 'not_found', 404);
   if (res.status === 401) return new ApiError(text ?? SESSION_ENDED, 'unauthorized', 401);
@@ -97,12 +108,30 @@ function refreshSession(): Promise<boolean> {
     if (res.status >= 500 || res.status === 429) throw await toError(res);
     if (!res.ok) return false;
     const body = (await res.json()) as { access_token: string; refresh_token: string };
+    if ((await tokens.refresh()) !== refreshToken) {
+      // Signed out while waiting: saving these would sign the user in again
+      throw new ApiError(SESSION_ENDED, 'unauthorized', 401);
+    }
     await tokens.save(body.access_token, body.refresh_token);
     return true;
   })().finally(() => {
     refreshing = null;
   });
   return refreshing;
+}
+
+/**
+ * Ends a session on the server that this device has already forgotten. Logging out needs a valid
+ * access token, so an expired one is renewed first, and then it is the new session that is ended.
+ */
+export async function endSession(access: string | null, refresh: string): Promise<void> {
+  const logout = (token: string | null, refresh_token: string) =>
+    send('POST', '/auth/logout', { refresh_token }, token);
+  if ((await logout(access, refresh)).status !== 401) return;
+  const renewed = await send('POST', '/auth/refresh', { refresh_token: refresh }, null);
+  if (!renewed.ok) return;
+  const body = (await renewed.json()) as { access_token: string; refresh_token: string };
+  await logout(body.access_token, body.refresh_token);
 }
 
 export interface RequestOptions {

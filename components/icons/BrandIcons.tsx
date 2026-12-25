@@ -48,3 +48,4 @@ export function AppleLogo({ size = 20, color }: AppleLogoProps) {
     </Svg>
   );
 }
+

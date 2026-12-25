@@ -3,7 +3,6 @@ import * as seed from './seed';
 import type {
   AIResponse,
   Account,
-  AppNotification,
   Asset,
   Book,
   Budget,
@@ -12,7 +11,6 @@ import type {
   Goal,
   Group,
   GroupExpense,
-  Insights,
   Liability,
   MonthHistory,
   Person,
@@ -39,9 +37,7 @@ export interface DbState {
   assets: Asset[];
   liabilities: Liability[];
   history: MonthHistory[];
-  notifications: AppNotification[];
   aiResponses: AIResponse[];
-  insights: Insights;
   devices: Device[];
   recentSearches: string[];
 }
@@ -64,9 +60,7 @@ function fromSeed(): DbState {
     assets: seed.assets,
     liabilities: seed.liabilities,
     history: seed.history,
-    notifications: seed.notifications,
     aiResponses: seed.aiResponses,
-    insights: seed.insights,
     devices: seed.devices,
     recentSearches: seed.recentSearches,
   });

@@ -15,7 +15,7 @@ import {
 import { useAddHolding } from '@/data/queries';
 import { useToastStore } from '@/store/ui';
 import { space } from '@/theme';
-import { groupIN } from '@/utils/format';
+import { rupeeText, rupeeValue } from '@/utils/keypad';
 
 const KINDS = [
   { value: 'mutual_fund', label: 'Investments', loan: false, placeholder: 'Mutual funds' },
@@ -39,7 +39,7 @@ export function NewHoldingScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const kind = KINDS.find((k) => k.value === type)!;
-  const rupees = Number(value.replace(/[^\d]/g, '') || '0');
+  const rupees = rupeeValue(value);
 
   const save = () => {
     setError(null);
@@ -80,14 +80,18 @@ export function NewHoldingScreen() {
           onChange={([v]) => v && setType(v)}
         />
       </View>
-      <TextField label="Name" value={name} onChangeText={setName} placeholder={kind.placeholder} />
+      <TextField
+        label="Name"
+        value={name}
+        onChangeText={setName}
+        placeholder={kind.placeholder}
+        maxLength={150}
+      />
       <TextField
         label={kind.loan ? 'Amount still owed' : 'Current value'}
         value={value}
-        onChangeText={(v) =>
-          setValue(v.replace(/[^\d]/g, '') ? `₹${groupIN(Number(v.replace(/[^\d]/g, '')))}` : '')
-        }
-        keyboardType="number-pad"
+        onChangeText={(v) => setValue(rupeeText(v))}
+        keyboardType="decimal-pad"
         placeholder="₹0"
       />
       {error ? (

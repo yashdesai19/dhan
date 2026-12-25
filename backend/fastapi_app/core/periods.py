@@ -13,7 +13,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi_app.core.config import settings
 
-MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
+# Years 1000 to 2999: a month at the edge of what dates can hold has no month before or after it
+MONTH_PATTERN = r"^[12]\d{3}-(0[1-9]|1[0-2])$"
 
 
 def get_timezone(name: str | None = None) -> ZoneInfo:
@@ -89,3 +90,9 @@ def local_date(instant: datetime, tz: ZoneInfo) -> date:
 
 def today_in(tz: ZoneInfo) -> date:
     return datetime.now(tz).date()
+
+
+def local_today() -> date:
+    """Today on the user's calendar. date.today() would be the server's: a host on UTC is still
+    on yesterday until 5:30 in the morning in India."""
+    return today_in(get_timezone())

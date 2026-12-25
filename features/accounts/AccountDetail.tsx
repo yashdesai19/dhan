@@ -20,6 +20,8 @@ import {
 import { useArchiveAccount, useRestoreAccount } from '@/data/queries';
 import { undo } from '@/data/queries/actions';
 import { useActiveBook, useMoneyData, useSwitchBook, useToday } from '@/features/shared/hooks';
+import { LoadError } from '@/features/shared/LoadError';
+import { runUndo } from '@/features/shared/undo';
 import { useFiltersStore } from '@/store/filters';
 import { useToastStore } from '@/store/ui';
 import { space } from '@/theme';
@@ -57,12 +59,20 @@ export function AccountDetailScreen() {
     return (
       <Screen>
         <TopBar title="Account" />
-        {money.loading ? null : (
+        {money.loading ? null : money.error ? (
+          <LoadError what="this account" onRetry={() => void money.refetch()} />
+        ) : (
           <EmptyState icon="bank" title="Account not found" body="It may have been removed." />
         )}
       </Screen>
     );
   }
+
+  const failed = error ? (
+    <Banner icon="alert" tone="error">
+      {error}
+    </Banner>
+  ) : null;
 
   return (
     <Screen gap={space[20]}>
@@ -80,7 +90,7 @@ export function AccountDetailScreen() {
         <Text variant="small" color="muted">
           {accountSubtitle(account)}
         </Text>
-        <Money amount={account.balance} size="hero" color={account.balance < 0 ? 'expense' : 'ink'} />
+        <Money amount={account.balance} exact size="hero" color={account.balance < 0 ? 'expense' : 'ink'} />
       </View>
       <View style={styles.kpis}>
         <KpiTile label="In" value={inr(view.kpis.in)} tone="income" />
@@ -102,51 +112,52 @@ export function AccountDetailScreen() {
               restore.mutate(account.id, { onError: (e) => setError(e.message) });
             }}
           />
-          {error ? (
-            <Banner icon="alert" tone="error">
-              {error}
-            </Banner>
-          ) : null}
+          {failed}
         </View>
       ) : (
-        <View style={styles.actions}>
-          <Button
-            label="Transfer"
-            kind="secondary"
-            size="sm"
-            icon="transfer"
-            grow
-            onPress={() => router.push('/add/transfer')}
-          />
-          <Button
-            label="Edit"
-            kind="secondary"
-            size="sm"
-            icon="edit"
-            grow
-            onPress={() => router.push({ pathname: '/accounts/edit', params: { id: account.id } })}
-          />
-          <Button
-            label="Archive"
-            kind="secondary"
-            size="sm"
-            icon="archive"
-            grow
-            loading={archive.isPending}
-            onPress={() =>
-              archive.mutate(account.id, {
-                onSuccess: () => {
-                  router.back();
-                  show({
-                    message: `${account.name} archived`,
-                    actionLabel: 'Undo',
-                    placement: 'bottom',
-                    onAction: () => void undo.archivedAccount(qc, account.id),
-                  });
-                },
-              })
-            }
-          />
+        <View style={styles.gap10}>
+          <View style={styles.actions}>
+            <Button
+              label="Transfer"
+              kind="secondary"
+              size="sm"
+              icon="transfer"
+              grow
+              onPress={() => router.push({ pathname: '/add/transfer', params: { from: account.id } })}
+            />
+            <Button
+              label="Edit"
+              kind="secondary"
+              size="sm"
+              icon="edit"
+              grow
+              onPress={() => router.push({ pathname: '/accounts/edit', params: { id: account.id } })}
+            />
+            <Button
+              label="Archive"
+              kind="secondary"
+              size="sm"
+              icon="archive"
+              grow
+              loading={archive.isPending}
+              onPress={() => {
+                setError(null);
+                archive.mutate(account.id, {
+                  onSuccess: () => {
+                    router.back();
+                    show({
+                      message: `${account.name} archived`,
+                      actionLabel: 'Undo',
+                      placement: 'bottom',
+                      onAction: () => runUndo(() => undo.archivedAccount(qc, account.id)),
+                    });
+                  },
+                  onError: (e) => setError(e.message),
+                });
+              }}
+            />
+          </View>
+          {failed}
         </View>
       )}
       <SectionHeader
@@ -166,12 +177,14 @@ export function AccountDetailScreen() {
               today,
               quietTransfers: true,
             });
+            const nameOf = (other?: string) =>
+              money.accounts.find((a) => a.id === other)?.name ?? 'another account';
             const title =
-              t.type === 'transfer'
-                ? t.accountId === account.id
-                  ? `To ${money.accounts.find((a) => a.id === t.toAccountId)?.name ?? ''}`
-                  : `From ${money.accounts.find((a) => a.id === t.accountId)?.name ?? ''}`
-                : t.title;
+              t.type !== 'transfer'
+                ? t.title
+                : t.accountId === account.id
+                  ? `To ${nameOf(t.toAccountId)}`
+                  : `From ${nameOf(t.accountId)}`;
             return (
               <TransactionRow
                 key={t.id}

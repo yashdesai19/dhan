@@ -11,6 +11,8 @@ export interface EntryDraft extends DraftIds {
   amount: string;
   date?: string;
   note: string;
+  /** Also record it every month from now on. */
+  repeat?: boolean;
 }
 
 export const initialEntry: EntryDraft = {
@@ -43,8 +45,12 @@ export interface SplitDraft {
   paidBy: ID;
   /** Account you paid from, when you paid; empty means your first account. */
   accountId: ID;
+  /** Your expense this is the group side of ("Split this"): it takes that entry's place. */
+  replacesId?: ID;
+  /** Empty means your newest group. */
   groupId: ID;
   method: SplitMethod;
+  /** Members left out of the maps below have a share like everyone else's. */
   included: Record<ID, boolean>;
   exact: Record<ID, string>;
   percent: Record<ID, string>;
@@ -57,16 +63,13 @@ export const initialSplit: SplitDraft = {
   title: '',
   paidBy: 'me',
   accountId: '',
-  groupId: 'goa',
+  groupId: '',
   method: 'equal',
-  included: { me: true, aman: true, rahul: true, karan: true },
+  included: {},
   exact: {},
-  percent: { me: '25', aman: '25', rahul: '25', karan: '25' },
-  shares: { me: 1, aman: 1, rahul: 1, karan: 1 },
-  items: [
-    { id: 'i1', title: 'Villa rent', amount: 10000, memberIds: ['me', 'aman', 'rahul', 'karan'] },
-    { id: 'i2', title: 'Late checkout fee', amount: 2000, memberIds: ['me', 'aman'] },
-  ],
+  percent: {},
+  shares: {},
+  items: [],
 };
 
 interface SplitDraftStore {

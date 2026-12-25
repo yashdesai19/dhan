@@ -20,6 +20,7 @@ import {
 } from '@/data/api/mappers';
 import {
   accountsRepo,
+  authRepo,
   booksRepo,
   categoriesRepo,
   readRepo,
@@ -144,8 +145,32 @@ describe('API client', () => {
     expect(err.message).toBe('Something went wrong on our side. Please try again.');
     expect(err.code).toBe('failed');
 
+    // What isn't available right now is said as the server put it; a bare 503 has no sentence
+    serve(() => json(503, { detail: 'We can’t send reset codes right now. Please try again later.' }));
+    await expect(authRepo.requestReset('me@dhan.app')).rejects.toThrow(
+      'We can’t send reset codes right now.',
+    );
+    serve(() => json(503));
+    await expect(authRepo.requestReset('me@dhan.app')).rejects.toThrow('Something went wrong on our side.');
+
     serve(() => json(429, { detail: 'Too many attempts. Please wait and try again.' }));
     await expect(api.get('/accounts')).rejects.toMatchObject({ code: 'limited' });
+  });
+
+  it('resets a password without a session', async () => {
+    serve(() => json(200, { message: 'ok' }));
+    await expect(authRepo.requestReset('me')).rejects.toThrow('Enter a valid email address.');
+    expect(calls).toHaveLength(0);
+
+    await authRepo.requestReset(' me@dhan.app ');
+    await authRepo.confirmReset(' K7PM4XQ29WTH ', 'NewPassword123!');
+    expect(calls.map((c) => [c.url.replace(/^.*(?=\/auth)/, ''), JSON.parse(c.init.body as string)])).toEqual(
+      [
+        ['/auth/forgot-password', { email: 'me@dhan.app' }],
+        ['/auth/reset-password', { token: 'K7PM4XQ29WTH', new_password: 'NewPassword123!' }],
+      ],
+    );
+    expect(authHeader(0)).toBeUndefined();
   });
 
   it('logs in without sending an old token', async () => {

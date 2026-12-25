@@ -4,6 +4,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import {
   Banner,
+  Button,
   Card,
   DailyBars,
   EmptyState,
@@ -19,29 +20,27 @@ import {
 } from '@/components';
 import { useBudgets } from '@/data/queries';
 import { useMoneyData, useScopedHistory, useToday } from '@/features/shared/hooks';
+import { LoadError } from '@/features/shared/LoadError';
 import { space } from '@/theme';
-import { budgetStatus, categoryHistory, projectedSpend } from '@/utils/budget';
-import { daysInMonth, dayMonth, monthName, parts, weekdayDayMonth } from '@/utils/dates';
+import { categoryHistory, monthBudget, projectedSpend } from '@/utils/budget';
+import { daysInMonth, dayMonth, monthName, parts, shiftMonth, weekdayDayMonth } from '@/utils/dates';
 import { describeTransaction } from '@/utils/describe';
-import { inr } from '@/utils/format';
+import { inr, inrExact } from '@/utils/format';
 import { inMonth, sortNewestFirst } from '@/utils/summary';
 
 export function CategoryBudgetScreen() {
   const router = useRouter();
-  const { category } = useLocalSearchParams<{ category: string }>();
-  const { today, month } = useToday();
+  const params = useLocalSearchParams<{ category: string; month?: string }>();
+  const category = params.category;
+  const { today, month: current } = useToday();
+  const month = params.month ?? current;
   const money = useMoneyData('personal');
   const budgets = useBudgets();
   const history = useScopedHistory('personal');
   const cat = money.categories.find((c) => c.id === category);
 
   const view = useMemo(() => {
-    const status = budgetStatus(
-      budgets.data?.find((b) => b.month === month),
-      money.transactions,
-      month,
-      today,
-    );
+    const status = monthBudget(budgets.data, money.transactions, month, today);
     const s = status?.categories.find((c) => c.categoryId === category);
     const txs = sortNewestFirst(
       inMonth(money.transactions, month).filter((t) => t.type === 'expense' && t.categoryId === category),
@@ -60,12 +59,22 @@ export function CategoryBudgetScreen() {
     return (
       <Screen>
         <TopBar title={cat?.short ?? 'Budget'} />
-        {money.loading ? null : (
+        {money.loading || budgets.isPending ? null : budgets.isLoadingError ? (
+          <LoadError what="your budgets" onRetry={() => void budgets.refetch()} />
+        ) : (
           <EmptyState
             icon="pie"
             title="No budget for this category"
             body="Set a monthly limit and DHAN will warn you before you go over."
-          />
+          >
+            {cat && !cat.removed ? (
+              <Button
+                label="Set a budget"
+                size="sm"
+                onPress={() => router.push({ pathname: `/budget/${cat.id}/edit`, params: { month } })}
+              />
+            ) : null}
+          </EmptyState>
         )}
       </Screen>
     );
@@ -75,6 +84,8 @@ export function CategoryBudgetScreen() {
   const over = projected - s.limit;
   const tone = s.tone === 'over' ? 'expense' : s.tone === 'warn' ? 'warn' : 'primary';
   const last = `${daysInMonth(month)} ${monthName(month)}`;
+  const isCurrent = month === current;
+  const when = isCurrent ? 'this month' : `in ${monthName(month, true)}`;
 
   return (
     <Screen gap={space[20]}>
@@ -84,30 +95,39 @@ export function CategoryBudgetScreen() {
           <IconButton
             icon="edit"
             accessibilityLabel="Edit budget"
-            onPress={() => router.push(`/budget/${cat.id}/edit`)}
+            onPress={() => router.push({ pathname: `/budget/${cat.id}/edit`, params: { month } })}
           />
         }
       />
       <View style={styles.gap12}>
         <View style={styles.leftRow}>
-          <Money amount={Math.max(0, s.left)} size="hero" />
-          <Text variant="body" color="muted">{`left of ${inr(s.limit)}`}</Text>
+          <Money amount={Math.abs(s.left)} size="hero" color={s.left < 0 ? 'expense' : 'ink'} />
+          <Text variant="body" color="muted">
+            {s.left < 0 ? `over ${inr(s.limit)}` : `left of ${inr(s.limit)}`}
+          </Text>
         </View>
         <ProgressBar value={s.pct} tone={tone} height={10} accessibilityLabel={`${s.pct} percent used`} />
         <View style={styles.between}>
           <Text variant="meta" color="muted" tabular>{`${inr(s.spent)} spent`}</Text>
           <Text variant="meta" color="muted" tabular>{`${s.pct}%`}</Text>
         </View>
+        {s.carried > 0 ? (
+          <Text variant="meta" color="muted">
+            {`With ${inr(s.carried)} left over from ${monthName(shiftMonth(month, -1), true)}`}
+          </Text>
+        ) : null}
       </View>
-      {over > 0 && s.tone !== 'over' ? (
+      {s.tone === 'over' ? (
         <Banner icon="alert" tone="warn">
-          {`At your usual pace you’ll go about ${inr(Math.round(over / 50) * 50)} over by ${last}. Try metro or pool rides this week.`}
+          {`${isCurrent ? 'You’re' : 'You went'} ${inrExact(-s.left)} over your ${cat.short} budget ${when}.`}
         </Banner>
-      ) : s.tone !== 'ok' ? (
+      ) : isCurrent && over > 0 ? (
         <Banner icon="alert" tone="warn">
-          {s.tone === 'over'
-            ? `You’re ${inr(-s.left)} over your ${cat.short} budget this month.`
-            : `${cat.short} is at ${s.pct}%. ${inr(s.left)} left for ${status && status.daysLeft > 1 ? `the next ${status.daysLeft} days` : 'the rest of the month'}.`}
+          {`At this pace you’ll go about ${inr(Math.max(50, Math.round(over / 50) * 50))} over by ${last}.`}
+        </Banner>
+      ) : isCurrent && s.tone === 'warn' ? (
+        <Banner icon="alert" tone="warn">
+          {`${cat.short} is at ${s.pct}%. ${inr(s.left)} left for ${status && status.daysLeft > 1 ? `the next ${status.daysLeft} days` : 'the rest of the month'}.`}
         </Banner>
       ) : null}
       <Card>
@@ -119,7 +139,7 @@ export function CategoryBudgetScreen() {
         </View>
         <DailyBars
           values={view.days}
-          highlight={parts(today).d - 1}
+          highlight={isCurrent ? parts(today).d - 1 : -1}
           labels={[`1 ${monthName(month)}`, `15 ${monthName(month)}`, last]}
         />
       </Card>
@@ -161,7 +181,7 @@ export function CategoryBudgetScreen() {
         <Text
           variant="small"
           color="muted"
-        >{`No ${cat.short.toLowerCase()} spending since ${dayMonth(`${month}-01`)}.`}</Text>
+        >{`No ${cat.short.toLowerCase()} spending ${isCurrent ? `since ${dayMonth(`${month}-01`)}` : when}.`}</Text>
       )}
     </Screen>
   );

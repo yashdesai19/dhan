@@ -12,27 +12,32 @@ export function useSplits() {
   const groups = useGroups();
   const expenses = useGroupExpenses();
   const settlements = useSettlements();
-  const loading = people.isPending || groups.isPending || expenses.isPending || settlements.isPending;
+  const all = [people, groups, expenses, settlements];
+  const loading = all.some((q) => q.isPending);
+  /** Nothing to show, not even from last time. */
+  const failed = all.some((q) => q.isLoadingError);
+  const refetch = () => void Promise.all(all.map((q) => q.refetch()));
 
-  return useMemo(() => {
+  const data = useMemo(() => {
     const ps = people.data ?? [];
     const person = (id: ID): Person =>
       ps.find((p) => p.id === id) ?? {
         id,
-        name: id,
-        initials: id.slice(0, 2).toUpperCase(),
+        name: 'Former member',
+        initials: 'FM',
         avatarTone: 'green' as AvatarTone,
       };
     const ex = expenses.data ?? [];
+    const paid = settlements.data ?? [];
     return {
-      loading,
       people: ps,
       person,
       groups: groups.data ?? [],
       expenses: ex,
-      settlements: settlements.data ?? [],
-      overall: overallPosition(ex, settlements.data ?? [], ME),
-      groupPos: (groupId: ID) => groupPosition(ex, groupId, ME),
+      settlements: paid,
+      overall: overallPosition(ex, paid, ME),
+      groupPos: (groupId: ID) => groupPosition(ex, groupId, ME, paid),
     };
-  }, [people.data, groups.data, expenses.data, settlements.data, loading]);
+  }, [people.data, groups.data, expenses.data, settlements.data]);
+  return { ...data, loading, failed, refetch };
 }

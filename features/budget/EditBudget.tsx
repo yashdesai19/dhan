@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 
 import {
+  Banner,
   Button,
   ChipGroup,
   ListCard,
@@ -17,12 +18,14 @@ import {
 } from '@/components';
 import { useBudgets, useRemoveCategoryBudget, useSetCategoryBudget } from '@/data/queries';
 import { useMoneyData, useScopedHistory, useToday } from '@/features/shared/hooks';
+import { LoadError } from '@/features/shared/LoadError';
 import { useToastStore } from '@/store/ui';
 import { space } from '@/theme';
 import type { Category, ID, MonthKey } from '@/types/domain';
 import { threeMonthAverage } from '@/utils/budget';
 import { PERSONAL_BOOK_ID, categoriesOf } from '@/utils/categories';
-import { groupIN, inr } from '@/utils/format';
+import { inr } from '@/utils/format';
+import { rupeeText, rupeeValue } from '@/utils/keypad';
 
 interface BodyProps {
   categoryId: ID;
@@ -34,7 +37,7 @@ interface BodyProps {
 
 function Body({ categoryId, month, choices, setCategoryId }: BodyProps) {
   const { close } = useSheet();
-  const { month: current } = useToday();
+  const { today, month: current } = useToday();
   const money = useMoneyData('personal');
   const budgets = useBudgets();
   const history = useScopedHistory('personal');
@@ -46,14 +49,16 @@ function Body({ categoryId, month, choices, setCategoryId }: BodyProps) {
     ?.find((b) => b.month === month)
     ?.categories.find((c) => c.categoryId === categoryId);
   const avg = useMemo(
-    () => threeMonthAverage(history.data ?? [], money.transactions, categoryId, current),
-    [history.data, money.transactions, categoryId, current],
+    () => threeMonthAverage(history.data ?? [], money.transactions, categoryId, current, today),
+    [history.data, money.transactions, categoryId, current, today],
   );
   const base = existing?.limit ?? (Math.max(500, Math.round(avg / 500) * 500) || 3000);
-  const [limit, setLimit] = useState(existing ? existing.limit + 500 : base);
+  const [limit, setLimit] = useState(base);
   const [rollover, setRollover] = useState(existing?.rollover ?? false);
-  const [warn, setWarn] = useState((existing?.warnAtPercent ?? 90) === 90);
-  const [custom, setCustom] = useState(false);
+  // Switched off is kept as 100: only the end of the budget is told
+  const [warn, setWarn] = useState((existing?.warnAtPercent ?? 90) < 100);
+  /** What is typed for an amount of the user's own; null while a preset or the stepper is used. */
+  const [custom, setCustom] = useState<string | null>(null);
   const presets = [base, base + 500, base + 1000];
   const cat = money.categories.find((c) => c.id === categoryId);
 
@@ -75,14 +80,14 @@ function Body({ categoryId, month, choices, setCategoryId }: BodyProps) {
         step={500}
         min={500}
         onChange={(v) => {
-          setCustom(false);
+          setCustom(null);
           setLimit(v);
         }}
         renderValue={(v) => <Money amount={v} size="hero" />}
       />
       {avg > 0 ? (
         <Text variant="small" color="muted" align="center">
-          {`Your 3-month average is ${inr(avg)}`}
+          {`You usually spend about ${inr(avg)} a month on this`}
         </Text>
       ) : null}
       <ChipGroup
@@ -90,28 +95,32 @@ function Body({ categoryId, month, choices, setCategoryId }: BodyProps) {
           ...presets.map((p) => ({ value: String(p), label: inr(p) })),
           { value: 'custom', label: 'Custom' },
         ]}
-        selected={[custom ? 'custom' : String(limit)]}
+        selected={[custom === null ? String(limit) : 'custom']}
         onChange={([v]) => {
-          if (v === 'custom') setCustom(true);
+          if (v === 'custom') setCustom(rupeeText(limit));
           else if (v) {
-            setCustom(false);
+            setCustom(null);
             setLimit(Number(v));
           }
         }}
       />
-      {custom ? (
+      {custom === null ? null : (
         <TextField
           label="Monthly limit"
-          value={`₹${groupIN(limit)}`}
-          onChangeText={(v) => setLimit(Number(v.replace(/[^\d]/g, '') || '0'))}
-          keyboardType="number-pad"
+          value={custom}
+          onChangeText={(v) => {
+            const text = rupeeText(v);
+            setCustom(text);
+            setLimit(rupeeValue(text));
+          }}
+          keyboardType="decimal-pad"
           autoFocus
         />
-      ) : null}
+      )}
       <ListCard>
         <ListRow
           title="Roll over what’s left"
-          subtitle="Unused money carries into next month."
+          subtitle="Unused money is added to next month’s budget."
           pad={14}
           trailing={<Toggle value={rollover} onChange={setRollover} accessibilityLabel="Roll over" />}
         />
@@ -122,13 +131,18 @@ function Body({ categoryId, month, choices, setCategoryId }: BodyProps) {
           trailing={<Toggle value={warn} onChange={setWarn} accessibilityLabel="Warn at 90%" />}
         />
       </ListCard>
+      {(setBudget.error ?? remove.error) ? (
+        <Banner icon="alert" tone="error">
+          {(setBudget.error ?? remove.error)?.message}
+        </Banner>
+      ) : null}
       <Button
         label="Save budget"
         loading={setBudget.isPending}
         disabled={limit <= 0}
         onPress={() =>
           setBudget.mutate(
-            { categoryId, limit, rollover, warnAtPercent: warn ? 90 : 101 },
+            { categoryId, limit, rollover, warnAtPercent: warn ? 90 : 100 },
             {
               onSuccess: () =>
                 close(() => show({ message: `${cat?.short ?? ''} budget set to ${inr(limit)}` })),
@@ -142,6 +156,7 @@ function Body({ categoryId, month, choices, setCategoryId }: BodyProps) {
             label="Remove this budget"
             kind="ghost"
             size="sm"
+            loading={remove.isPending}
             onPress={() =>
               remove.mutate(categoryId, {
                 onSuccess: () =>
@@ -166,6 +181,9 @@ export function EditBudgetSheet() {
   const isNew = !params.category || params.category === 'new';
   const { categories, loading } = useMoneyData('personal');
   const budgets = useBudgets();
+  const history = useScopedHistory('personal');
+  // The limit offered comes from past spending, so it waits for all of it
+  const waiting = loading || budgets.isPending || history.isPending;
   const [categoryId, setCategoryId] = useState(isNew ? '' : params.category);
   const planned = budgets.data?.find((b) => b.month === month)?.categories ?? [];
   const choices = categoriesOf(categories, PERSONAL_BOOK_ID, 'expense').filter(
@@ -175,8 +193,10 @@ export function EditBudgetSheet() {
   if (!categoryId && choices[0] && !budgets.isPending) setCategoryId(choices[0].id);
   const name = categories.find((c) => c.id === categoryId)?.short ?? '';
   return (
-    <Sheet title={isNew ? 'New budget' : `${name} budget`} label="Edit budget">
-      {categoryId ? (
+    <Sheet title={isNew ? 'New budget' : `${name} budget`} label="Edit budget" scroll>
+      {budgets.isLoadingError ? (
+        <LoadError what="your budgets" onRetry={() => void budgets.refetch()} />
+      ) : categoryId && !waiting ? (
         <Body
           key={categoryId}
           categoryId={categoryId}
@@ -184,7 +204,7 @@ export function EditBudgetSheet() {
           choices={isNew ? choices : undefined}
           setCategoryId={setCategoryId}
         />
-      ) : loading || budgets.isPending ? null : (
+      ) : waiting ? null : (
         <Text variant="small" color="muted">
           Every Personal category has a budget this month. Add a category first, or change a budget you have.
         </Text>

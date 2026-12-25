@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
+import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 
 import {
@@ -17,9 +18,10 @@ import {
 } from '@/components';
 import type { IconName } from '@/components/icons/paths';
 import { LEGAL_URL } from '@/data/api/config';
-import { useNotifications, useUser } from '@/data/queries';
+import { useUser } from '@/data/queries';
 import { useSplits } from '@/features/splits/useSplits';
 import { useMoneyData } from '@/features/shared/hooks';
+import { useNotifications } from '@/features/shared/useNotifications';
 import { iconSize, radius, space, useColors } from '@/theme';
 import { FEATURES } from '@/utils/features';
 import { inr } from '@/utils/format';
@@ -68,7 +70,7 @@ export function MoreScreen() {
   const user = useUser().data;
   const money = useMoneyData('all');
   const splits = useSplits();
-  const unread = (useNotifications().data ?? []).filter((n) => n.unread).length;
+  const { unread } = useNotifications();
   const accounts = useMemo(() => money.accounts.filter((a) => !a.archived).length, [money.accounts]);
   const net = splits.overall.net;
 
@@ -170,7 +172,7 @@ export function MoreScreen() {
         />
       </ListCard>
       <Text variant="caption" color="muted" align="center">
-        DHAN 1.0.0 · Dhan Hai Toh Done Hai.
+        {`DHAN ${Constants.expoConfig?.version ?? ''} · Dhan Hai Toh Done Hai.`}
       </Text>
     </Screen>
   );

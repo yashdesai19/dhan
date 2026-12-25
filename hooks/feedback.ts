@@ -27,6 +27,5 @@ export const haptics = {
 
 /** Duration helper: instant when the OS asks for reduced motion. */
 export function useMotionDuration(ms: number): number {
-  const reduced = typeof useReducedMotion === 'function' ? useReducedMotion() : false;
-  return reduced ? 0 : ms;
+  return useReducedMotion() ? 0 : ms;
 }

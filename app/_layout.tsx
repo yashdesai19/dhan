@@ -15,7 +15,9 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { setSessionExpiredHandler } from '@/data/api/client';
 import { PERSIST_MAX_AGE_MS, bindAppFocus, createQueryClient } from '@/data/queries';
+import { forgetUser } from '@/store/reset';
 import { useSessionStore } from '@/store/session';
+import { useToastStore } from '@/store/ui';
 import { AppUpdateModal } from '@/components';
 import { fontFiles, ThemeProvider, useTheme } from '@/theme';
 
@@ -67,7 +69,15 @@ export default function RootLayout() {
   useEffect(() => {
     setSessionExpiredHandler(() => {
       queryClient.clear();
+      forgetUser();
+      // Several requests can find out at once, and signing out ourselves is no surprise
+      if (!useSessionStore.getState().signedIn) return;
       useSessionStore.getState().signOut();
+      useToastStore.getState().show({
+        message: 'Your session has ended. Please log in again.',
+        tone: 'error',
+        placement: 'bottom',
+      });
     });
     return () => setSessionExpiredHandler(null);
   }, [queryClient]);

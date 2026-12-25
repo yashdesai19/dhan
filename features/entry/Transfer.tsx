@@ -1,7 +1,7 @@
 // Transfer: account A → amount → account B. Never counted as spending (spec §6).
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 
 import {
@@ -21,18 +21,20 @@ import {
 } from '@/components';
 import { useAccounts, useAddTransfer, useCategories } from '@/data/queries';
 import { undo } from '@/data/queries/actions';
+import { isApiMode } from '@/data/repositories';
 import { ACCOUNT_ICON } from '@/features/accounts/describe';
 import { AccountSheet } from '@/features/shared/AccountSheet';
 import { DateSheet } from '@/features/shared/DateSheet';
 import { useActiveBook, useToday } from '@/features/shared/hooks';
 import { useReturnTo } from '@/features/shared/nav';
+import { runUndo } from '@/features/shared/undo';
 import { amountValue, useEntryDraftStore } from '@/store/drafts';
 import { useHighlightStore, useToastStore } from '@/store/ui';
 import { iconSize, radius, size, space, useColors } from '@/theme';
 import type { Account } from '@/types/domain';
 import { bookOf } from '@/utils/categories';
 import { dateLabel } from '@/utils/dates';
-import { formatAmountInput, inr } from '@/utils/format';
+import { formatAmountInput, inrExact } from '@/utils/format';
 import { EntryHeader, EntryPill, useValidDraftIds } from './EntryParts';
 
 /** One end of a transfer; tapping it opens the account picker. */
@@ -88,6 +90,11 @@ export function TransferScreen() {
   const returnTo = useReturnTo();
   const qc = useQueryClient();
   const add = useAddTransfer();
+  const { from: startFrom } = useLocalSearchParams<{ from?: string }>();
+  // Opened from an account's page: it starts from that account
+  useEffect(() => {
+    if (startFrom) patch({ fromId: startFrom });
+  }, [startFrom, patch]);
   const [noteOpen, setNoteOpen] = useState(!!draft.note);
   const [picking, setPicking] = useState<'from' | 'to' | 'date' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -100,11 +107,17 @@ export function TransferScreen() {
   /** What an end shows under its name: its book too, once there is more than one. */
   const about = (what: string, a?: Account) => {
     const book = active.hasBusiness && a ? active.books.find((b) => b.id === bookOf(a))?.name : undefined;
-    return [book, `${what} ${inr(a?.balance ?? 0)}`].filter(Boolean).join(' · ');
+    // What is owed on a card isn't money available on it
+    const label = a?.type === 'credit' ? 'Balance' : what;
+    return [book, a ? `${label} ${inrExact(a.balance)}` : undefined].filter(Boolean).join(' · ');
   };
 
   const submit = () => {
     setError(null);
+    if (accountsQuery.isLoadingError) {
+      setError('Couldn’t load your accounts. Check your connection and try again.');
+      return;
+    }
     // Still loading: keep the draft's accounts rather than dropping the tap
     const fromId = from?.id ?? draft.fromId;
     const toId = to?.id ?? draft.toId;
@@ -121,14 +134,14 @@ export function TransferScreen() {
           highlight(t.id);
           returnTo('/(tabs)');
           show({
-            message: `Moved ${inr(t.amount)} from ${from?.name ?? ''} to ${to?.name ?? ''}`,
+            message: `Moved ${inrExact(t.amount)} from ${from?.name ?? ''} to ${to?.name ?? ''}`,
             actionLabel: 'Undo',
-            onAction: () => {
-              void undo.createdTransaction(qc, t.id).then(() => {
+            onAction: () =>
+              runUndo(async () => {
+                await undo.createdTransaction(qc, t.id);
                 restore(snapshot);
                 router.push('/add/transfer');
-              });
-            },
+              }),
           });
         },
         onError: (e) => setError(e.message),
@@ -169,7 +182,7 @@ export function TransferScreen() {
             <Button
               label={empty ? 'Enter an amount' : `Move ₹${formatAmountInput(draft.amount)}`}
               disabled={empty}
-              loading={add.isPending}
+              loading={add.isPending || (isApiMode && loading)}
               onPress={submit}
             />
           </StickyFooter>
@@ -198,7 +211,7 @@ export function TransferScreen() {
             />
             <Touchable
               accessibilityLabel="Swap accounts"
-              onPress={() => patch({ fromId: draft.toId, toId: draft.fromId })}
+              onPress={() => from && to && patch({ fromId: to.id, toId: from.id })}
               style={[styles.swap, { borderColor: c.line, backgroundColor: c.surface }]}
             >
               <Icon name="swap" size={iconSize.lg} />
@@ -213,7 +226,14 @@ export function TransferScreen() {
             accessibilityHint="Chooses the date"
             onPress={() => setPicking('date')}
           />
-          <EntryPill label={noteOpen ? '− Note' : '+ Note'} onPress={() => setNoteOpen(!noteOpen)} />
+          <EntryPill
+            label={noteOpen ? '− Note' : '+ Note'}
+            onPress={() => {
+              // One that can't be seen must not be saved
+              if (noteOpen) patch({ note: '' });
+              setNoteOpen(!noteOpen);
+            }}
+          />
         </View>
         {noteOpen ? (
           <TextField label="Note" value={draft.note} onChangeText={(note) => patch({ note })} autoFocus />
@@ -233,13 +253,13 @@ export function TransferScreen() {
               key={r.end}
               style={styles.between}
               accessible
-              accessibilityLabel={`${r.name} ${inr(r.before)} becomes ${inr(r.after)}`}
+              accessibilityLabel={`${r.name} ${inrExact(r.before)} becomes ${inrExact(r.after)}`}
             >
               <Text variant="body">{r.name}</Text>
               <Text variant="body" tabular>
-                {`${inr(r.before)} → `}
+                {`${inrExact(r.before)} → `}
                 <Text variant="body" weight="semibold" tabular>
-                  {inr(r.after)}
+                  {inrExact(r.after)}
                 </Text>
               </Text>
             </View>

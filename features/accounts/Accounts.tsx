@@ -3,6 +3,8 @@ import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
 import {
+  Button,
+  EmptyState,
   Icon,
   IconButton,
   IconTile,
@@ -19,6 +21,7 @@ import {
   Touchable,
 } from '@/components';
 import { useActiveBook, useMoneyData } from '@/features/shared/hooks';
+import { LoadError } from '@/features/shared/LoadError';
 import { iconSize, radius, space, useColors, type ColorName } from '@/theme';
 import type { Account } from '@/types/domain';
 import { ALL_BOOKS_ID } from '@/utils/books';
@@ -30,7 +33,7 @@ import { ACCOUNT_ICON, accountSubtitle } from './describe';
 export function AccountsScreen() {
   const c = useColors();
   const router = useRouter();
-  const { accounts, loading } = useMoneyData();
+  const { accounts, loading, error, refetch } = useMoneyData();
   const { id: bookId, books } = useActiveBook();
   const [showArchived, setShowArchived] = useState(false);
 
@@ -50,15 +53,16 @@ export function AccountsScreen() {
       })),
       { id: 'cash', weight: cashTotal, color: 'chart2' as ColorName },
     ].filter((s) => s.weight > 0);
+    const cashShare = percent(cashTotal, positive);
     return {
       balance: netBalance(accounts),
       banks,
       cash,
       credit,
       segments,
-      positive,
-      bankShare: percent(positive - cashTotal, positive),
-      cashShare: percent(cashTotal, positive),
+      // The rest, so the two always make 100
+      bankShare: 100 - cashShare,
+      cashShare,
       // A closed book's accounts come back with the book, not one by one
       archived: accounts.filter((a) => a.archived && !a.inClosedBook),
     };
@@ -81,40 +85,60 @@ export function AccountsScreen() {
     />
   );
 
+  const add = () => router.push('/accounts/edit');
+  const header = (
+    <TopBar
+      title="Accounts"
+      trailing={<IconButton icon="plus" accessibilityLabel="Add account" onPress={add} />}
+    />
+  );
+  if (error) {
+    return (
+      <Screen>
+        {header}
+        <LoadError what="your accounts" onRetry={() => void refetch()} />
+      </Screen>
+    );
+  }
+
   return (
     <Screen gap={space[22]}>
-      <TopBar
-        title="Accounts"
-        trailing={
-          <IconButton
-            icon="plus"
-            accessibilityLabel="Add account"
-            onPress={() => router.push('/accounts/edit')}
-          />
-        }
-      />
+      {header}
       <View style={styles.gap8}>
         <Text variant="small" color="muted">
           {`Net balance · ${plural(view.balance.count, 'account', 'accounts')}`}
         </Text>
         {loading ? <Skeleton width={220} height={56} /> : <Money amount={view.balance.total} size="hero" />}
-        <View
-          style={styles.comp}
-          accessible
-          accessibilityLabel={`Bank ${view.bankShare} percent, cash and wallets ${view.cashShare} percent`}
-        >
-          {view.segments.map((s) => (
+        {view.segments.length ? (
+          <>
             <View
-              key={s.id}
-              style={{ flex: s.weight, height: 8, borderRadius: 3, backgroundColor: c[s.color] }}
-            />
-          ))}
-        </View>
-        <View style={styles.legend}>
-          <Text variant="caption" color="muted">{`● Bank ${view.bankShare}%`}</Text>
-          <Text variant="caption" color="muted">{`● Cash and wallets ${view.cashShare}%`}</Text>
-        </View>
+              style={styles.comp}
+              accessible
+              accessibilityLabel={`Bank ${view.bankShare} percent, cash and wallets ${view.cashShare} percent`}
+            >
+              {view.segments.map((s) => (
+                <View
+                  key={s.id}
+                  style={{ flex: s.weight, height: 8, borderRadius: 3, backgroundColor: c[s.color] }}
+                />
+              ))}
+            </View>
+            <View style={styles.legend}>
+              <Text variant="caption" color="muted">{`● Bank ${view.bankShare}%`}</Text>
+              <Text variant="caption" color="muted">{`● Cash and wallets ${view.cashShare}%`}</Text>
+            </View>
+          </>
+        ) : null}
       </View>
+      {!loading && !accounts.some((a) => !a.archived) ? (
+        <EmptyState
+          icon="bank"
+          title="No accounts here yet"
+          body="Add the bank account, card or cash this money is in."
+        >
+          <Button label="Add an account" onPress={add} />
+        </EmptyState>
+      ) : null}
       {view.banks.length ? (
         <View style={styles.gap10}>
           <SectionLabel>Bank</SectionLabel>

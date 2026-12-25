@@ -11,7 +11,7 @@ import type {
 } from '@/types/domain';
 import { PERSONAL_BOOK_ID, bookOf } from './categories';
 import { shiftMonth } from './dates';
-import { categoryTotals, inMonth, monthTotals, type Months } from './summary';
+import { categoryTotals, inMonth, monthTotals, spentOn, type Months } from './summary';
 
 export { PERSONAL_BOOK_ID } from './categories';
 export const ALL_BOOKS_ID = 'all';
@@ -89,6 +89,11 @@ export function profitAndLoss(
   };
   const income = lines('income');
   const expenses = lines('expense');
+  // A group expense has no category, but your own share of one you paid is spending like the rest
+  const shares = inMonth(transactions, month)
+    .filter((t) => t.type === 'split')
+    .reduce((s, t) => s + spentOn(t), 0);
+  if (shares > 0) expenses.push({ id: 'splits', label: 'Your share of group expenses', amount: shares });
   const sum = (xs: ProfitLine[]) => xs.reduce((s, x) => s + x.amount, 0);
   const totalIncome = sum(income);
   const totalExpenses = sum(expenses);

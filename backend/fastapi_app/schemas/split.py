@@ -3,8 +3,14 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+from fastapi_app.core.periods import assume_local
+
+# Without an offset, a time is what the user's clock read (IST)
+LocalDatetime = Annotated[datetime, AfterValidator(assume_local)]
 
 
 class PersonResponse(BaseModel):
@@ -54,8 +60,8 @@ class GroupUpdate(BaseModel):
     """Payload to update an existing group."""
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
-    description: str | None = None
-    currency: str | None = None
+    description: str | None = Field(default=None, max_length=500)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
 
 
 class GroupResponse(BaseModel):
@@ -85,6 +91,11 @@ class SplitItemInput(BaseModel):
 class SplitExpenseCreate(BaseModel):
     """Payload to create a split expense supporting all five splitting methods."""
 
+    id: uuid.UUID | None = Field(
+        default=None,
+        description="Chosen by the app, which sends it again when the answer to the first try got "
+        "lost: the expense is then recorded once",
+    )
     group_id: uuid.UUID | None = None
     title: str = Field(..., min_length=1, max_length=150)
     amount: Decimal = Field(..., gt=0, decimal_places=2, max_digits=15)
@@ -102,7 +113,12 @@ class SplitExpenseCreate(BaseModel):
         default=None,
         description="Your account the payment came from (only when you paid); moves its balance",
     )
-    date: datetime | None = None
+    replaces_transaction_id: uuid.UUID | None = Field(
+        default=None,
+        description="An expense of yours that this is the group side of. Its entry goes, as the "
+        "payment from account_id takes its place; its date and notes are kept unless given here",
+    )
+    date: LocalDatetime | None = None
     notes: str | None = None
 
     # Method-specific inputs
@@ -115,12 +131,12 @@ class SplitExpenseCreate(BaseModel):
 
 
 class SplitExpenseUpdate(BaseModel):
-    """Payload to modify an existing split expense."""
+    """Payload to modify an existing split expense. The amount can't change: shares follow it."""
 
     title: str | None = Field(default=None, min_length=1, max_length=150)
     amount: Decimal | None = Field(default=None, gt=0, decimal_places=2, max_digits=15)
     notes: str | None = None
-    date: datetime | None = None
+    date: LocalDatetime | None = None
 
 
 class SplitExpenseResponse(BaseModel):

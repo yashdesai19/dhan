@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { ConfirmSheet, Sheet, useSheet } from '@/components';
 import { useSignOut } from '@/data/queries';
 import { useSessionStore } from '@/store/session';
-import { useAssistantStore } from '@/store/ui';
+import { forgetUser } from '@/store/reset';
 
 function Body() {
   const { close } = useSheet();
@@ -23,7 +23,7 @@ function Body() {
           router.replace('/login');
           setTimeout(() => {
             signOut();
-            useAssistantStore.getState().reset();
+            forgetUser();
           }, 0);
         })
       }

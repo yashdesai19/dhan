@@ -4,7 +4,7 @@ import type { IconName } from '@/components/icons/paths';
 export type ID = string;
 /** 'YYYY-MM-DD' */
 export type ISODate = string;
-/** Integer rupees. */
+/** Rupees, with up to two decimals for paise. Most screens show them rounded. */
 export type Rupees = number;
 /** 'YYYY-MM' */
 export type MonthKey = string;
@@ -122,6 +122,8 @@ export interface Group {
   name: string;
   memberIds: ID[];
   createdAt: ISODate;
+  /** The one who can add members. */
+  createdBy?: ID;
   /** Short description of what the group splits (Splits overview). */
   about?: string;
 }
@@ -179,6 +181,8 @@ export interface Recurring {
   categoryId: ID;
   accountId: ID;
   nextDate: ISODate;
+  /** Day of the month it repeats on. `nextDate` is earlier in a month too short for it. */
+  day?: number;
   /** Its entry is added by itself on the day; without this it is only a reminder. */
   auto?: boolean;
   note?: string;
@@ -217,6 +221,8 @@ export interface MonthHistory {
 
 export interface AppNotification {
   id: ID;
+  /** Which of the switches in Notifications covers it. */
+  kind: 'bills' | 'budget' | 'splits';
   icon: IconName;
   tone: 'warn' | 'primary' | 'neutral';
   title: string;
@@ -232,14 +238,6 @@ export interface AIResponse {
   question: string;
   answer: string;
   stats: { label: string; value: string }[];
-}
-
-export interface Insights {
-  home: string;
-  search: string;
-  goals: string;
-  subscriptions: string;
-  budgetSuggestion: string;
 }
 
 export interface Device {

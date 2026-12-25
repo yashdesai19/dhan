@@ -3,7 +3,6 @@
 import type {
   AIResponse,
   Account,
-  AppNotification,
   Asset,
   Book,
   Budget,
@@ -13,7 +12,6 @@ import type {
   GoalContribution,
   GroupExpense,
   ID,
-  Insights,
   Liability,
   MonthHistory,
   MonthKey,
@@ -24,11 +22,11 @@ import type {
   User,
 } from '@/types/domain';
 import { aiResponses as SUGGESTED_QUESTIONS } from '@/mock/seed';
-import { PERSONAL_BOOK_ID, scopeToBook } from '@/utils/books';
+import { PERSONAL_BOOK_ID } from '@/utils/books';
 import { categoryKey, standardCategory } from '@/utils/categories';
 import { shiftMonth } from '@/utils/dates';
-import { inr } from '@/utils/format';
 import { netWorth } from '@/utils/netWorth';
+import { sumShares, toPaise } from '@/utils/splits';
 import {
   isLoanType,
   type CategoryPatch,
@@ -37,7 +35,7 @@ import {
   type NewRecurring,
   type RecurringPatch,
 } from '@/data/repositories/mock';
-import { ApiError, api } from './client';
+import { ApiError, api, endSession } from './client';
 import {
   fromAccount,
   fromMe,
@@ -79,13 +77,14 @@ import { tokens } from './tokens';
 
 let conversationId: string | null = null;
 let recentSearches: string[] = [];
-let failedLogins = 0;
-const MAX_LOGIN_ATTEMPTS = 5; // backend: 5 wrong passwords, then a 15-minute pause
+let failedLogins = { email: '', count: 0 };
+const MAX_LOGIN_ATTEMPTS = 5; // backend: 5 wrong passwords for an email, then a 15-minute pause
 
 /** Forget everything tied to the previous user. */
 function resetSessionState(): void {
   conversationId = null;
   recentSearches = [];
+  unanswered.clear();
 }
 
 async function meId(): Promise<string> {
@@ -100,6 +99,41 @@ async function startSession(body: { access_token: string; refresh_token: string;
   resetSessionState();
   await tokens.save(body.access_token, body.refresh_token);
   await tokens.saveUserId(body.user.id);
+}
+
+// ---------------------------------------------------------------- saving once
+
+/** A version 4 UUID. It only has to be a new one each time, not hard to guess. */
+function newId(): string {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const n = Math.floor(Math.random() * 16);
+    return (c === 'x' ? n : (n & 3) | 8).toString(16);
+  });
+}
+
+/** How long after an unanswered save the same thing counts as another try, not as a second one. */
+const RETRY_MS = 10 * 60_000;
+const unanswered = new Map<string, { id: string; at: number }>();
+
+/**
+ * Saves something that moves money. When no answer comes (no connection, or a server that is still
+ * waking up) it may have been saved all the same, so the next try is sent under the same id and the
+ * server records it once. `body` must not hold the time of day, or no two tries would be alike.
+ */
+async function postOnce<T>(path: string, body: Record<string, unknown>, more: object = {}): Promise<T> {
+  const key = `${path} ${JSON.stringify(body)}`;
+  const last = unanswered.get(key);
+  const id = last && Date.now() - last.at < RETRY_MS ? last.id : newId();
+  unanswered.set(key, { id, at: Date.now() });
+  try {
+    const saved = await api.post<T>(path, { ...body, ...more, id });
+    unanswered.delete(key);
+    return saved;
+  } catch (e) {
+    const refused = e instanceof ApiError && e.code !== 'offline' && e.code !== 'failed';
+    if (refused) unanswered.delete(key);
+    throw e;
+  }
 }
 
 // ---------------------------------------------------------------- reads
@@ -125,8 +159,10 @@ async function fetchAccounts(): Promise<Account[]> {
   return wire.map((a) => toAccount(a, today));
 }
 
+const byId = (categories: Category[]) => new Map(categories.map((c) => [c.id, c]));
+
 async function fetchTransactions(): Promise<Transaction[]> {
-  const categories = new Map((await fetchCategories()).map((c) => [c.id, c]));
+  const categories = byId(await fetchCategories());
   const page = 500;
   const all: WireTransaction[] = [];
   for (let offset = 0; ; offset += page) {
@@ -149,7 +185,7 @@ async function fetchTransactions(): Promise<Transaction[]> {
     return {
       ...t,
       groupId: e.groupId,
-      lentAmount: e.amount - (e.shares.me ?? 0),
+      lentAmount: toPaise(e.amount - (e.shares.me ?? 0)),
       detail: `${groups.get(e.groupId) ?? 'Group'} · you paid, split ${ways} ways`,
     };
   });
@@ -228,102 +264,6 @@ async function fetchHistory(): Promise<MonthHistory[]> {
   return history;
 }
 
-const DAY_MS = 86_400_000;
-const daysUntil = (date: string, today: string) =>
-  Math.round((Date.parse(date) - Date.parse(today)) / DAY_MS);
-
-/** Reminders worked out from the user's data: bills due soon and budgets running out. */
-async function buildNotifications(): Promise<AppNotification[]> {
-  const today = istToday();
-  const month = today.slice(0, 7);
-  const [recurring, budgets, allTransactions, categories, accounts] = await Promise.all([
-    api.get<WireRecurring[]>('/recurring'),
-    fetchBudgets(),
-    fetchTransactions(),
-    fetchCategories(),
-    fetchAccounts(),
-  ]);
-  // Budgets cover personal money, so business spending must not trip their alerts
-  const { transactions } = scopeToBook(accounts, allTransactions, PERSONAL_BOOK_ID);
-  const out: AppNotification[] = [];
-  for (const r of recurring.filter((x) => x.status === 'active' && x.kind !== 'income')) {
-    const days = daysUntil(r.next_due_date, today);
-    if (days < 0 || days > 3) continue;
-    const when = days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`;
-    out.push({
-      id: `due-${r.id}`,
-      icon: 'calendar',
-      tone: days <= 1 ? 'warn' : 'neutral',
-      title: `${r.title} due ${when}`,
-      body: `${inr(Number(r.amount))} from your account.`,
-      at: r.next_due_date,
-      section: days <= 1 ? 'today' : 'earlier',
-      unread: true,
-      route: '/recurring',
-    });
-  }
-  const spent = new Map<string, number>();
-  for (const t of transactions) {
-    if (t.type === 'expense' && t.categoryId && t.date.startsWith(month)) {
-      spent.set(t.categoryId, (spent.get(t.categoryId) ?? 0) + t.amount);
-    }
-  }
-  for (const c of budgets.find((b) => b.month === month)?.categories ?? []) {
-    const used = c.limit > 0 ? Math.round(((spent.get(c.categoryId) ?? 0) / c.limit) * 100) : 0;
-    if (used < c.warnAtPercent) continue;
-    const name = categories.find((x) => x.id === c.categoryId)?.name ?? 'A category';
-    out.push({
-      id: `budget-${c.categoryId}`,
-      icon: 'alert',
-      tone: 'warn',
-      title: `${name} is at ${used}% of its budget`,
-      body: `${inr(Math.max(0, c.limit - (spent.get(c.categoryId) ?? 0)))} left this month.`,
-      at: today,
-      section: 'today',
-      unread: true,
-      route: '/budget',
-    });
-  }
-  return out;
-}
-
-/** One-line observations from the user's real numbers (null when there's nothing to say). */
-async function buildInsights(): Promise<Insights | null> {
-  const today = istToday();
-  const month = today.slice(0, 7);
-  const [transactions, recurring, goals] = await Promise.all([
-    fetchTransactions(),
-    api.get<WireRecurring[]>('/recurring'),
-    api.get<WireGoal[]>('/goals'),
-  ]);
-  const thisMonth = transactions.filter((t) => t.date.startsWith(month));
-  const income = thisMonth.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-  const spent = thisMonth.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
-  if (!thisMonth.length && !recurring.length && !goals.length) return null;
-  const byTitle = new Map<string, number>();
-  for (const t of thisMonth.filter((x) => x.type === 'expense')) {
-    byTitle.set(t.title, (byTitle.get(t.title) ?? 0) + t.amount);
-  }
-  const top = [...byTitle].sort((a, b) => b[1] - a[1])[0];
-  const subs = recurring.filter((r) => r.status === 'active' && r.kind === 'subscription');
-  const subsMonthly = subs.reduce((s, r) => s + Number(r.amount), 0);
-  return {
-    home:
-      income > 0
-        ? `You’ve kept ${inr(Math.max(0, income - spent))} of ${inr(income)} earned this month.`
-        : `You’ve spent ${inr(spent)} so far this month.`,
-    search:
-      top && spent > 0
-        ? `${top[0]} is ${Math.round((top[1] / spent) * 100)}% of your spending this month.`
-        : '',
-    goals: 'A goal is behind schedule. Adding a little each month keeps it on track.',
-    subscriptions: subs.length
-      ? `You pay ${inr(subsMonthly)} a month for ${subs.length} subscription${subs.length === 1 ? '' : 's'}.`
-      : '',
-    budgetSuggestion: 'Based on your recent spending, with some breathing room.',
-  };
-}
-
 export const readRepo = {
   user: async (): Promise<User> => toUser(await api.get<WireUser>('/auth/me')),
   accounts: fetchAccounts,
@@ -350,14 +290,14 @@ export const readRepo = {
   },
   goals: async () => (await api.get<WireGoal[]>('/goals')).map(toGoal),
   recurring: async () =>
-    (await api.get<WireRecurring[]>('/recurring')).filter((r) => r.status === 'active').map(toRecurring),
+    (await api.get<WireRecurring[]>('/recurring'))
+      .filter((r) => r.status === 'active')
+      .map((r) => toRecurring(r, istToday())),
   assets: fetchAssets,
   liabilities: fetchLiabilities,
   history: fetchHistory,
-  notifications: buildNotifications,
   aiResponses: async (): Promise<AIResponse[]> =>
     SUGGESTED_QUESTIONS.map((r) => ({ id: r.id, question: r.question, answer: '', stats: [] })),
-  insights: buildInsights,
   devices: async (): Promise<Device[]> => [
     { id: 'this', name: 'This device', lastUsed: 'This device', current: true },
   ],
@@ -379,9 +319,14 @@ function nowTime(): string {
   return localParts(new Date().toISOString()).time;
 }
 
-async function created(t: WireTransaction): Promise<Transaction> {
-  const categories = new Map((await fetchCategories()).map((c) => [c.id, c]));
-  return toTransaction(t, categories);
+/** One entry as it is now, with the categories needed to read it and what it is changed to. */
+async function readEntry(id: ID): Promise<{ entry: Transaction; categories: Map<ID, Category> }> {
+  const [wire, list] = await Promise.all([
+    api.get<WireTransaction>(`/transactions/${id}`),
+    fetchCategories(),
+  ]);
+  const categories = byId(list);
+  return { entry: toTransaction(wire, categories), categories };
 }
 
 function requireAmount(amount: Rupees) {
@@ -390,7 +335,9 @@ function requireAmount(amount: Rupees) {
 
 async function addEntry(type: 'expense' | 'income', e: NewEntry): Promise<Transaction> {
   requireAmount(e.amount);
-  const accounts = await fetchAccounts();
+  // Everything is fetched before saving: once it is saved, nothing more can fail and make it look
+  // as if it wasn't
+  const [accounts, categories] = await Promise.all([fetchAccounts(), fetchCategories()]);
   // Users who signed up before every account started with Cash may have none: make it now
   // rather than refuse their first entry
   const validAccount =
@@ -400,18 +347,24 @@ async function addEntry(type: 'expense' | 'income', e: NewEntry): Promise<Transa
       await api.post<WireAccount>('/accounts', { name: 'Cash', type: 'cash', balance: '0', archived: false }),
       istToday(),
     );
-  const category = (await fetchCategories()).find((c) => c.id === e.categoryId);
-  return created(
-    await api.post<WireTransaction>('/transactions', {
-      account_id: validAccount.id,
-      // One the server doesn't have (from an old copy on the phone) must not lose the entry
-      category_id: category?.id ?? null,
-      amount: String(e.amount),
-      type,
-      description: e.title?.trim() || category?.short || (type === 'income' ? 'Income' : 'Expense'),
-      transaction_date: toInstant(e.date ?? istToday(), nowTime()),
-      notes: e.note ?? '',
-    }),
+  const category = categories.find((c) => c.id === e.categoryId);
+  const date = e.date ?? istToday();
+  return toTransaction(
+    await postOnce<WireTransaction>(
+      '/transactions',
+      {
+        account_id: validAccount.id,
+        // One the server doesn't have (from an old copy on the phone) must not lose the entry
+        category_id: category?.id ?? null,
+        amount: String(e.amount),
+        type,
+        description: e.title?.trim() || category?.short || (type === 'income' ? 'Income' : 'Expense'),
+        transaction_date: toInstant(date),
+        notes: e.note ?? '',
+      },
+      { transaction_date: toInstant(date, nowTime()) },
+    ),
+    byId(categories),
   );
 }
 
@@ -428,21 +381,27 @@ export const transactionsRepo = {
     if (!from || !to || from.id === to.id) {
       throw new ApiError('Transfers require at least two different accounts.', 'invalid');
     }
-    return created(
-      await api.post<WireTransaction>('/transactions', {
-        account_id: from.id,
-        destination_account_id: to.id,
-        amount: String(t.amount),
-        type: 'transfer',
-        description: `${from.name} → ${to.name}`,
-        transaction_date: toInstant(t.date ?? istToday(), nowTime()),
-        notes: t.note ?? '',
-      }),
+    const date = t.date ?? istToday();
+    return toTransaction(
+      await postOnce<WireTransaction>(
+        '/transactions',
+        {
+          account_id: from.id,
+          destination_account_id: to.id,
+          amount: String(t.amount),
+          type: 'transfer',
+          description: `${from.name} → ${to.name}`,
+          transaction_date: toInstant(date),
+          notes: t.note ?? '',
+        },
+        { transaction_date: toInstant(date, nowTime()) },
+      ),
+      new Map(),
     );
   },
 
   update: async (id: ID, patch: Partial<Omit<Transaction, 'id'>>) => {
-    const before = await created(await api.get<WireTransaction>(`/transactions/${id}`));
+    const { entry: before, categories } = await readEntry(id);
     const body: Record<string, unknown> = {};
     if (patch.type !== undefined) body.type = patch.type;
     if (patch.amount !== undefined) body.amount = String(patch.amount);
@@ -455,19 +414,20 @@ export const transactionsRepo = {
     if (patch.date !== undefined || patch.time !== undefined) {
       body.transaction_date = toInstant(patch.date ?? before.date, patch.time ?? before.time);
     }
-    return created(await api.patch<WireTransaction>(`/transactions/${id}`, body));
+    return toTransaction(await api.patch<WireTransaction>(`/transactions/${id}`, body), categories);
   },
 
   remove: async (id: ID) => {
-    const before = await created(await api.get<WireTransaction>(`/transactions/${id}`));
+    const { entry } = await readEntry(id);
     await api.del(`/transactions/${id}`);
-    return before;
+    return entry;
   },
 
   /** Undo for delete and for a just-saved entry: records it again (with a new id). */
-  restore: async (t: Transaction) =>
-    created(
-      await api.post<WireTransaction>('/transactions', {
+  restore: async (t: Transaction) => {
+    const categories = byId(await fetchCategories());
+    return toTransaction(
+      await postOnce<WireTransaction>('/transactions', {
         account_id: t.accountId,
         destination_account_id: t.type === 'transfer' ? t.toAccountId : null,
         category_id: t.type === 'transfer' ? null : (t.categoryId ?? null),
@@ -477,7 +437,9 @@ export const transactionsRepo = {
         transaction_date: toInstant(t.date, t.time),
         notes: t.note ?? '',
       }),
-    ),
+      categories,
+    );
+  },
 
   addRecentSearch: async (q: string) => {
     const term = q.trim();
@@ -593,18 +555,33 @@ export interface NewGroupExpense {
   method: 'equal' | 'exact' | 'percent' | 'shares' | 'itemwise';
   shares: Record<ID, Rupees>;
   accountId?: ID;
+  /** Your expense that this is the group side of: its entry goes, and this payment takes its place. */
+  replacesId?: ID;
+}
+
+async function addMember(groupId: ID, email: string): Promise<ID> {
+  if (!email.includes('@')) throw new ApiError(`“${email.trim()}” isn’t an email address.`, 'invalid');
+  try {
+    await api.post(`/groups/${groupId}/members`, { email: email.trim() });
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'not_found')
+      throw new ApiError(`${email.trim()} doesn’t have a DHAN account yet.`, 'invalid');
+    // Someone listed twice, or your own email: they are in the group, which is what was asked
+    if (!(e instanceof ApiError && /already a member/i.test(e.message))) throw e;
+  }
+  return groupId;
 }
 
 export const splitsRepo = {
   addExpense: async (e: NewGroupExpense): Promise<GroupExpense> => {
     if (!(e.amount > 0)) throw new ApiError('Enter an amount.', 'invalid');
-    const assigned = Object.values(e.shares).reduce((s, v) => s + v, 0);
-    if (assigned !== e.amount) throw new ApiError('Shares must add up to the total.', 'invalid');
+    if (sumShares(e.shares) !== toPaise(e.amount))
+      throw new ApiError('Shares must add up to the total.', 'invalid');
     const me = await meId();
     const members = Object.keys(e.shares).filter((id) => (e.shares[id] ?? 0) > 0);
     // The app already worked out each share in rupees; send them as exact amounts so the
     // server stores exactly what the user saw
-    const wire = await api.post<WireSplitExpense>('/splits', {
+    const wire = await postOnce<WireSplitExpense>('/splits', {
       group_id: e.groupId,
       title: e.title.trim(),
       amount: String(e.amount),
@@ -615,6 +592,7 @@ export const splitsRepo = {
       exact: Object.fromEntries(members.map((id) => [fromMe(id, me), String(e.shares[id])])),
       // Paid by you from an account: the server moves its balance (not counted as spending)
       account_id: e.paidBy === 'me' && e.accountId ? e.accountId : null,
+      replaces_transaction_id: e.replacesId ?? null,
     });
     return toGroupExpense(wire, me);
   },
@@ -641,20 +619,17 @@ export const splitsRepo = {
   createGroup: async (g: { name: string; memberEmails: string[] }): Promise<ID> => {
     if (!g.name.trim()) throw new ApiError('Give the group a name.', 'invalid');
     const group = await api.post<WireGroup>('/groups', { name: g.name.trim() });
-    for (const email of g.memberEmails.map((e) => e.trim()).filter(Boolean)) {
-      try {
-        await api.post(`/groups/${group.id}/members`, { email });
-      } catch (e) {
-        throw new ApiError(
-          e instanceof ApiError && e.code === 'not_found'
-            ? `${email} doesn’t have a DHAN account yet.`
-            : (e as Error).message,
-          'invalid',
-        );
-      }
+    const emails = new Set(g.memberEmails.map((e) => e.trim().toLowerCase()).filter(Boolean));
+    try {
+      for (const email of emails) await addMember(group.id, email);
+    } catch (e) {
+      // The form stays open to be corrected and sent again: a half-made group must not stay behind
+      await api.del(`/groups/${group.id}`).catch(() => undefined);
+      throw e;
     }
     return group.id;
   },
+  addMember,
   undoSettlement: async (id: ID) => {
     await api.del(`/settlements/${id}`);
     return id;
@@ -688,6 +663,7 @@ export const recurringRepo = {
       ...(patch.name !== undefined ? { title: patch.name.trim() } : {}),
       ...(patch.amount !== undefined ? { amount: String(patch.amount) } : {}),
       ...(patch.nextDate !== undefined ? { next_due_date: patch.nextDate } : {}),
+      ...(patch.day !== undefined ? { anchor_day: patch.day } : {}),
     });
   },
   remove: async (id: ID): Promise<void> => {
@@ -760,7 +736,7 @@ export const goalsRepo = {
   },
 };
 
-// ---------------------------------------------------------------- profile, notifications
+// ---------------------------------------------------------------- profile
 
 export const profileRepo = {
   update: async (patch: Partial<Pick<User, 'name' | 'email' | 'phone'>>): Promise<User> => {
@@ -775,10 +751,6 @@ export const profileRepo = {
       return { ...current, phone: patch.phone ?? '' };
     return toUser(await api.patch<WireUser>('/auth/me', { name: patch.name.trim() }));
   },
-};
-
-export const notificationsRepo = {
-  markAllRead: async (): Promise<AppNotification[]> => [],
 };
 
 // ---------------------------------------------------------------- AI
@@ -806,16 +778,22 @@ export const authRepo = {
         { email: email.trim(), password },
         { auth: false },
       );
-      failedLogins = 0;
+      failedLogins = { email: '', count: 0 };
       await startSession(body);
       return { email: body.user.email };
     } catch (e) {
       // The Log in screen reads a number as "attempts left" and shows its banner
+      const who = email.trim().toLowerCase();
       if (e instanceof ApiError && e.status === 401) {
-        failedLogins += 1;
-        throw new ApiError(String(Math.max(0, MAX_LOGIN_ATTEMPTS - failedLogins)), 'invalid', 401);
+        failedLogins = { email: who, count: failedLogins.email === who ? failedLogins.count + 1 : 1 };
+        const left = Math.max(0, MAX_LOGIN_ATTEMPTS - failedLogins.count);
+        throw new ApiError(String(left), 'invalid', 401);
       }
-      if (e instanceof ApiError && e.code === 'limited') throw new ApiError('0', 'limited', 429);
+      if (e instanceof ApiError && e.code === 'limited') {
+        // Paused: once it answers again, all the attempts are there again
+        failedLogins = { email: '', count: 0 };
+        throw new ApiError('0', 'limited', 429);
+      }
       throw e;
     }
   },
@@ -831,6 +809,7 @@ export const authRepo = {
     return toUser(body.user);
   },
   requestReset: async (email: string): Promise<{ email: string }> => {
+    if (!email.includes('@')) throw new ApiError('Enter a valid email address.', 'invalid');
     await api.post('/auth/forgot-password', { email: email.trim() }, { auth: false });
     return { email };
   },
@@ -839,16 +818,15 @@ export const authRepo = {
     if (password.length < 8) throw new ApiError('Use at least 8 characters.', 'invalid');
     await api.post('/auth/reset-password', { token: code.trim(), new_password: password }, { auth: false });
   },
-  /** Ends the session on the server (best effort) and forgets it on this device. */
+  /**
+   * Forgets the session on this device, then ends it on the server. In that order: with no
+   * connection the server would keep the user waiting, still signed in.
+   */
   signOut: async () => {
-    const refresh = await tokens.refresh();
-    try {
-      if (refresh) await api.post('/auth/logout', { refresh_token: refresh });
-    } catch {
-      // Offline or already expired: the local sign-out below still happens
-    }
+    const [access, refresh] = [await tokens.access(), await tokens.refresh()];
     await tokens.clear();
     resetSessionState();
+    if (refresh) void endSession(access, refresh).catch(() => undefined);
   },
   /** Erases the account and all its data on the server, then forgets it on this device. */
   deleteAccount: async (password: string): Promise<void> => {
@@ -858,6 +836,6 @@ export const authRepo = {
     resetSessionState();
   },
   resetAttempts: () => {
-    failedLogins = 0;
+    failedLogins = { email: '', count: 0 };
   },
 };

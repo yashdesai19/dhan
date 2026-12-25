@@ -20,6 +20,7 @@ import { useToastStore } from '@/store/ui';
 import { iconSize, radius, size, space, useColors } from '@/theme';
 import type { Category, CategoryKind, ID } from '@/types/domain';
 import { CATEGORY_ICONS } from '@/utils/categories';
+import { runUndo } from './undo';
 
 interface CategorySheetProps {
   /** The one to edit. Without it, a new one is added to the book. */
@@ -94,7 +95,7 @@ function Body({ category, bookId, kind, onSaved }: Omit<CategorySheetProps, 'onC
               message: `${c.name} removed`,
               actionLabel: 'Undo',
               placement: 'bottom',
-              onAction: () => void undo.removedCategory(qc, c.id),
+              onAction: () => runUndo(() => undo.removedCategory(qc, c.id)),
             }),
           ),
         onError: (e) => setError(e.message),

@@ -24,6 +24,7 @@ import {
 import { useAccounts, useCreateBook, useRenameBook, useSetBookClosed } from '@/data/queries';
 import { undo } from '@/data/queries/actions';
 import { useActiveBook, useSwitchBook } from '@/features/shared/hooks';
+import { runUndo } from '@/features/shared/undo';
 import { useToastStore } from '@/store/ui';
 import { iconSize, space } from '@/theme';
 import type { Book } from '@/types/domain';
@@ -71,7 +72,7 @@ function EditBook({ book }: { book: Book }) {
                     message: `${book.name} closed`,
                     actionLabel: 'Undo',
                     placement: 'bottom',
-                    onAction: () => void undo.closedBook(qc, book.id),
+                    onAction: () => runUndo(() => undo.closedBook(qc, book.id)),
                   }),
                 ),
               onError,

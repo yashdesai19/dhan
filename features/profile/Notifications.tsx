@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
 
 import {
+  EmptyState,
   IconTile,
   ListCard,
   Screen,
@@ -14,10 +15,12 @@ import {
   TopBar,
   Touchable,
 } from '@/components';
-import { useMarkAllRead, useNotifications } from '@/data/queries';
+import { useNotifications } from '@/features/shared/useNotifications';
+import { useReadStore } from '@/store/notifications';
 import { usePrefsStore, type Prefs } from '@/store/prefs';
 import { radius, space, useColors } from '@/theme';
 import type { AppNotification } from '@/types/domain';
+import { REMIND_DAYS } from '@/utils/notifications';
 
 const NotificationRow = memo(function NotificationRow({
   n,
@@ -50,21 +53,18 @@ const NotificationRow = memo(function NotificationRow({
   );
 });
 
-const SEND: { key: keyof Prefs['notify']; title: string; body: string }[] = [
-  { key: 'bills', title: 'Bill and EMI reminders', body: '1 day before' },
+const KINDS: { key: keyof Prefs['notify']; title: string; body: string }[] = [
+  { key: 'bills', title: 'Bill and EMI reminders', body: `From ${REMIND_DAYS} days before` },
   { key: 'budget', title: 'Budget alerts', body: 'At 90% and when you go over' },
   { key: 'splits', title: 'Split activity', body: 'New expenses and payments' },
-  { key: 'ai', title: 'AI insights', body: 'A useful tip, at most once a week' },
 ];
 
 export function NotificationsScreen() {
   const router = useRouter();
-  const list = useNotifications();
-  const markAll = useMarkAllRead();
+  const { items, unread, loading } = useNotifications();
+  const markRead = useReadStore((s) => s.markRead);
   const notify = usePrefsStore((s) => s.notify);
   const setNotify = usePrefsStore((s) => s.setNotify);
-  const items = list.data ?? [];
-  const anyUnread = items.some((n) => n.unread);
 
   const section = (key: AppNotification['section'], label: string) => {
     const rows = items.filter((n) => n.section === key);
@@ -74,7 +74,14 @@ export function NotificationsScreen() {
         <SectionLabel>{label}</SectionLabel>
         <ListCard>
           {rows.map((n) => (
-            <NotificationRow key={n.id} n={n} onPress={() => router.push(n.route as Href)} />
+            <NotificationRow
+              key={n.id}
+              n={n}
+              onPress={() => {
+                markRead([n.id]);
+                router.push(n.route as Href);
+              }}
+            />
           ))}
         </ListCard>
       </View>
@@ -88,18 +95,26 @@ export function NotificationsScreen() {
         trailing={
           <TextButton
             label="Mark all read"
-            onPress={() => markAll.mutate()}
-            disabled={!anyUnread || markAll.isPending}
+            onPress={() => markRead(items.map((n) => n.id))}
+            disabled={unread === 0}
           />
         }
       />
-      {list.isPending ? <Skeleton width="100%" height={180} radius={radius.card} /> : null}
+      {items.length ? null : loading ? (
+        <Skeleton width="100%" height={180} radius={radius.card} />
+      ) : (
+        <EmptyState
+          icon="bell"
+          title="You’re all caught up"
+          body="Bills due soon, budgets running out and what others add to your groups show up here."
+        />
+      )}
       {section('today', 'Today')}
       {section('earlier', 'Earlier')}
       <View style={styles.gap10}>
-        <SectionLabel>Send me</SectionLabel>
+        <SectionLabel>Show me</SectionLabel>
         <ListCard>
-          {SEND.map((s) => (
+          {KINDS.map((s) => (
             <View key={s.key}>
               <View style={styles.toggleRow}>
                 <View style={styles.grow}>

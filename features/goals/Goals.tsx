@@ -18,8 +18,9 @@ import {
   TopBar,
   Touchable,
 } from '@/components';
-import { useGoals, useInsights } from '@/data/queries';
+import { useGoals } from '@/data/queries';
 import { useToday } from '@/features/shared/hooks';
+import { LoadError } from '@/features/shared/LoadError';
 import { space } from '@/theme';
 import { fullDate, monthShortYear } from '@/utils/dates';
 import { inr, plural } from '@/utils/format';
@@ -29,17 +30,31 @@ export function GoalsScreen() {
   const router = useRouter();
   const { today } = useToday();
   const goals = useGoals();
-  const insights = useInsights();
 
   const rows = useMemo(
     () => (goals.data ?? []).map((g) => ({ g, p: goalProgress(g, today) })),
     [goals.data, today],
   );
   const totals = goalsTotals(goals.data ?? []);
+  const behind = rows.find((r) => r.p.status === 'behind');
+
+  if (goals.isLoadingError) {
+    return (
+      <Screen gap={space[22]}>
+        <TopBar title="Goals" />
+        <LoadError what="your goals" onRetry={() => void goals.refetch()} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen gap={space[22]}>
-      <TopBar title="Goals" trailing={<IconButton icon="plus" accessibilityLabel="New goal" onPress={() => router.push('/goals/new')} />} />
+      <TopBar
+        title="Goals"
+        trailing={
+          <IconButton icon="plus" accessibilityLabel="New goal" onPress={() => router.push('/goals/new')} />
+        }
+      />
       <View style={styles.gap6}>
         <Text variant="small" color="muted">
           {`Saved across ${plural(totals.count, 'goal', 'goals')}`}
@@ -47,7 +62,7 @@ export function GoalsScreen() {
         {goals.isPending ? <Skeleton width={200} height={56} /> : <Money amount={totals.saved} size="hero" />}
         <Text variant="meta" color="muted">{`${inr(totals.left)} still to go`}</Text>
       </View>
-      {rows.length === 0 && !goals.isPending ? (
+      {goals.isPending ? null : rows.length === 0 ? (
         <EmptyState
           icon="target"
           title="No goals yet"
@@ -93,8 +108,12 @@ export function GoalsScreen() {
           })}
         </ListCard>
       )}
-      {insights.data && rows.some((r) => r.p.status === 'behind') ? (
-        <Banner icon="sparkle">{insights.data.goals}</Banner>
+      {behind ? (
+        <Banner icon="sparkle">
+          {behind.p.overdue
+            ? `${behind.g.name} was planned for ${fullDate(behind.g.targetDate)}. ${inr(behind.p.left)} to go.`
+            : `${behind.g.name} is behind. Saving about ${inr(behind.p.monthly)} a month gets you there by ${fullDate(behind.g.targetDate)}.`}
+        </Banner>
       ) : null}
       <Button label="+ New goal" kind="dashed" size="md" onPress={() => router.push('/goals/new')} />
     </Screen>

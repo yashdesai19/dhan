@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { RevealField } from '@/components/ui/Inputs';
 import { layout, space, useColors } from '@/theme';
 
 export type TopInset = 'stack' | 'tab' | 'home' | 'none';
@@ -45,6 +46,8 @@ export interface ScreenProps {
   /** Pinned to the bottom (StickyFooter, tab bar, input bar). */
   overlay?: ReactNode;
   keyboard?: boolean;
+  /** Room to keep between the box being typed in and the keyboard, for the button under it. */
+  revealBelow?: number;
   contentStyle?: StyleProp<ViewStyle>;
   testID?: string;
 }
@@ -60,6 +63,7 @@ export function Screen({
   refresh,
   overlay,
   keyboard,
+  revealBelow = space[24],
   contentStyle,
   testID,
 }: ScreenProps) {
@@ -73,11 +77,14 @@ export function Screen({
       : bottom === 'footer'
         ? layout.bottomScrollPad + Math.max(0, insets.bottom - 34)
         : space[40] + insets.bottom;
-  const reveal = useRevealFocused(!!keyboard, bottom === 'footer' ? layout.bottomScrollPad : space[24]);
+  const { reveal, ...scrollProps } = useRevealFocused(
+    !!keyboard,
+    bottom === 'footer' ? layout.bottomScrollPad : revealBelow,
+  );
   const content = [{ paddingTop, paddingBottom, paddingHorizontal: gutter, gap, flexGrow: 1 }, contentStyle];
   const body = scroll ? (
     <ScrollView
-      {...reveal}
+      {...scrollProps}
       testID={testID}
       style={styles.fill}
       contentContainerStyle={content}
@@ -112,7 +119,7 @@ export function Screen({
   return (
     // Android too: the app draws edge to edge, so the window does not shrink for the keyboard
     <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
-      {inner}
+      <RevealField value={reveal}>{inner}</RevealField>
     </KeyboardAvoidingView>
   );
 }
@@ -125,27 +132,34 @@ function useRevealFocused(enabled: boolean, clearance: number) {
   const onScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     offset.current = e.nativeEvent.contentOffset.y;
   }, []);
+  const viewport = useRef(0);
+  const reveal = useCallback(() => {
+    // First: a browser has no currentlyFocusedInput
+    if (!enabled || Platform.OS !== 'android' || !Keyboard.isVisible()) return;
+    const field = TextInput.State.currentlyFocusedInput();
+    if (!field) return;
+    field.measureLayout(
+      innerViewRef.current,
+      (_x, y, _w, h) => {
+        // On a screen too short for both, the box itself comes before the room under it
+        const target = Math.min(y + h + clearance - viewport.current, y - space[32]);
+        if (target > offset.current) ref.current?.scrollTo({ y: target, animated: true });
+      },
+      // The field is on another screen
+      () => {},
+    );
+  }, [enabled, clearance]);
   // The keyboard shrinks this view; before that there is nowhere to scroll to
   const onLayout = useCallback(
     (e: LayoutChangeEvent) => {
-      // First: a browser has no currentlyFocusedInput
-      if (!enabled || Platform.OS !== 'android' || !Keyboard.isVisible()) return;
-      const viewport = e.nativeEvent.layout.height;
-      const field = TextInput.State.currentlyFocusedInput();
-      if (!field) return;
-      field.measureLayout(
-        innerViewRef.current,
-        (_x, y, _w, h) => {
-          const target = y + h + clearance - viewport;
-          if (target > offset.current) ref.current?.scrollTo({ y: target, animated: true });
-        },
-        // The field is on another screen
-        () => {},
-      );
+      viewport.current = e.nativeEvent.layout.height;
+      reveal();
     },
-    [enabled, clearance],
+    [reveal],
   );
-  return { ref, innerViewRef, onScroll, onLayout, scrollEventThrottle: 16 };
+  // Moving to the next box with the keyboard already up shrinks nothing
+  const onFocused = useCallback(() => requestAnimationFrame(reveal), [reveal]);
+  return { ref, innerViewRef, onScroll, onLayout, scrollEventThrottle: 16, reveal: onFocused };
 }
 
 const styles = StyleSheet.create({ fill: { flex: 1 } });

@@ -58,13 +58,21 @@ class Settings(BaseSettings):
     # Password reset codes are single use and expire after this long
     PASSWORD_RESET_TTL_MINUTES: int = 30
 
-    # Outgoing email (password reset codes). Any SMTP service works: Brevo, Resend, Gmail with
-    # an app password... With SMTP_HOST empty, production can't send reset codes.
+    # Outgoing email (password reset codes): a Brevo API key, and as MAIL_FROM a sender address
+    # verified in Brevo. Without them, or an SMTP server, production can't send reset codes.
+    BREVO_API_KEY: str = ""
+    MAIL_FROM: str = ""
+    # Only where the host allows SMTP; Render's free plan blocks ports 25, 465 and 587
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_USER: str = ""
     SMTP_PASSWORD: str = ""
-    MAIL_FROM: str = ""
+
+    @field_validator("BREVO_API_KEY", "MAIL_FROM")
+    @classmethod
+    def trim_pasted_value(cls, v: str) -> str:
+        """Values pasted into a dashboard often bring a space or line break along."""
+        return v.strip()
 
     # Server settings
     FASTAPI_HOST: str = "0.0.0.0"
@@ -85,6 +93,7 @@ class Settings(BaseSettings):
             inner = match.group(1)
             if inner in ("YOUR-PASSWORD", "YOUR_PASSWORD"):
                 import logging
+
                 logging.getLogger("fastapi_app").critical(
                     "DATABASE_URL contains literal placeholder '[YOUR-PASSWORD]'. "
                     "Please replace it with your real Supabase password in Render environment variables."

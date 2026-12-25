@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
 import {
   Avatar,
+  Banner,
   ListCard,
   Screen,
   SelectRow,
@@ -18,31 +19,22 @@ import { space } from '@/theme';
 import { monthShortYear } from '@/utils/dates';
 import { initials } from '@/utils/format';
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 export function ProfileScreen() {
   const router = useRouter();
   const user = useUser().data;
   const update = useUpdateProfile();
   const show = useToastStore((s) => s.show);
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  // Null until something is typed: a refresh of the profile must not undo it
+  const [typed, setTyped] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
-
-  useEffect(() => {
-    if (!user) return;
-    setName(user.name);
-    setEmail(user.email);
-  }, [user]);
+  const name = typed ?? user?.name ?? '';
 
   const nameError = touched && !name.trim() ? 'Enter your name.' : null;
-  const emailError =
-    touched && !EMAIL.test(email.trim()) ? 'Enter a valid email, like name@example.com.' : null;
   const save = () => {
     setTouched(true);
-    if (!name.trim() || !EMAIL.test(email.trim())) return;
+    if (!user || !name.trim() || update.isPending) return;
     update.mutate(
-      { name: name.trim(), email: email.trim() },
+      { name: name.trim(), email: user.email },
       {
         onSuccess: () => {
           router.back();
@@ -65,24 +57,24 @@ export function ProfileScreen() {
         <TextField
           label="Full name"
           value={name}
-          onChangeText={setName}
+          onChangeText={setTyped}
+          maxLength={100}
           error={nameError}
           autoComplete="name"
           textContentType="name"
         />
         <TextField
           label="Email"
-          value={email}
-          onChangeText={setEmail}
-          error={emailError}
-          keyboardType="email-address"
-          autoCapitalize="none"
-          autoComplete="email"
-          textContentType="emailAddress"
+          value={user?.email ?? ''}
           editable={false}
           hint="Your sign-in email can’t be changed here."
         />
       </View>
+      {update.error ? (
+        <Banner icon="alert" tone="error">
+          {update.error.message}
+        </Banner>
+      ) : null}
       <ListCard>
         <SelectRow icon="rupee" label="Currency" value="₹ INR" />
         <SelectRow icon="calendar" label="Month starts on" value="1st" />

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fastapi_app.api.deps import require_current_user
+from fastapi_app.core.periods import MONTH_PATTERN
 from fastapi_app.db.session import get_db
 from fastapi_app.models.user import User
 from fastapi_app.schemas.budget import (
@@ -28,7 +29,9 @@ async def list_budgets(
     response: Response,
     current_user: Annotated[User, Depends(require_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
-    month: str | None = Query(default=None, description="Filter by month in YYYY-MM format"),
+    month: str | None = Query(
+        default=None, pattern=MONTH_PATTERN, description="Filter by month in YYYY-MM format"
+    ),
     category_id: uuid.UUID | None = Query(default=None, description="Filter by category ID"),
     period: str | None = Query(
         default=None, description="Filter by periodicity (monthly, weekly, yearly)"
@@ -73,7 +76,9 @@ async def create_budget(
 async def get_budget_summary(
     current_user: Annotated[User, Depends(require_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
-    month: str | None = Query(default=None, description="Target month in YYYY-MM format"),
+    month: str | None = Query(
+        default=None, pattern=MONTH_PATTERN, description="Target month in YYYY-MM format"
+    ),
 ) -> BudgetSummaryResponse:
     """Get aggregated monthly budget summary and category breakdown."""
     return await budget_service.get_budget_summary(
@@ -109,7 +114,9 @@ async def get_category_budget(
     category_id: uuid.UUID,
     current_user: Annotated[User, Depends(require_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
-    month: str | None = Query(default=None, description="Month in YYYY-MM format"),
+    month: str | None = Query(
+        default=None, pattern=MONTH_PATTERN, description="Month in YYYY-MM format"
+    ),
 ) -> BudgetResponse:
     """Retrieve budget status for a single category in a specific month."""
     items = await budget_service.list_budgets(

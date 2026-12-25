@@ -8,6 +8,14 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from fastapi_app.core.security import BCRYPT_MAX_BYTES
 
 
+def clean_person_name(name: str) -> str:
+    """The name without spaces around it, which must leave something to call them by."""
+    cleaned = name.strip()
+    if len(cleaned) < 2:
+        raise ValueError("Name must be at least 2 characters")
+    return cleaned
+
+
 class UserRegisterRequest(BaseModel):
     """Schema for POST /auth/register. Role is never accepted from the client."""
 
@@ -16,6 +24,11 @@ class UserRegisterRequest(BaseModel):
     password: str = Field(
         ..., min_length=8, max_length=128, description="Secure password (at most 72 bytes)"
     )
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, v: str) -> str:
+        return clean_person_name(v)
 
     @field_validator("email", mode="before")
     @classmethod
@@ -76,9 +89,7 @@ class ProfileUpdate(BaseModel):
     @field_validator("name")
     @classmethod
     def strip_name(cls, v: str) -> str:
-        if len(v.strip()) < 2:
-            raise ValueError("Name must be at least 2 characters")
-        return v.strip()
+        return clean_person_name(v)
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -93,6 +104,12 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     token: str = Field(..., min_length=10, max_length=200)
     new_password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator("token")
+    @classmethod
+    def as_issued(cls, v: str) -> str:
+        """Codes are copied or typed from an email: small letters and spaces are fine."""
+        return "".join(ch for ch in v if ch.isalnum()).upper()
 
     @field_validator("new_password")
     @classmethod

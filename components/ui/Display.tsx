@@ -142,7 +142,8 @@ export function AvatarStack({
   return (
     <View style={styles.row} accessible accessibilityLabel={`${people.length} members`}>
       {people.map((p, i) => (
-        <Avatar key={p.initials} initials={p.initials} tone={p.tone} size={sz} ring overlap={i > 0} />
+        // Two people can have the same initials
+        <Avatar key={i} initials={p.initials} tone={p.tone} size={sz} ring overlap={i > 0} />
       ))}
     </View>
   );

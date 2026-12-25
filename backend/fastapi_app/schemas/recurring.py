@@ -60,6 +60,9 @@ class RecurringPaymentUpdate(BaseModel):
     category_id: uuid.UUID | None = None
     frequency: str | None = Field(None, pattern="^(daily|weekly|monthly|quarterly|yearly)$")
     next_due_date: date | None = None
+    anchor_day: int | None = Field(
+        None, ge=1, le=31, description="Day of month it repeats on, when the next month is shorter"
+    )
     status: str | None = Field(None, pattern="^(active|inactive|paused|cancelled)$")
     auto_pay: bool | None = None
     notes: str | None = Field(None, max_length=500)

@@ -23,9 +23,10 @@ import {
 } from '@/components';
 import { useAccounts, useRecurring } from '@/data/queries';
 import { useToday } from '@/features/shared/hooks';
+import { LoadError } from '@/features/shared/LoadError';
 import { space } from '@/theme';
 import type { Recurring } from '@/types/domain';
-import { daysInMonth, monthName, relativeDay, shiftMonth } from '@/utils/dates';
+import { addDays, daysInMonth, monthName, relativeDay, shiftMonth } from '@/utils/dates';
 import { inr, percent, plural } from '@/utils/format';
 import {
   LIST_SUBSCRIPTION_FROM,
@@ -70,23 +71,24 @@ export function RecurringScreen() {
   const show = (r: Recurring) =>
     filter === 'all' || (filter === 'bills' && r.kind === 'bill') || (filter === 'emis' && r.kind === 'emi');
   const row = (r: Recurring) => {
-    const soon = relativeDay(r.nextDate, today) === 'Tomorrow';
+    const when = relativeDay(r.nextDate, today);
+    const urgent = r.nextDate <= addDays(today, 1);
     const body = (
       <ListRow
-        leading={<DateBadge date={r.nextDate} tone={soon ? 'warn' : undefined} />}
+        leading={<DateBadge date={r.nextDate} tone={urgent ? 'warn' : undefined} />}
         title={r.name}
         subtitle={sub(r)}
         trailing={
-          soon ? (
+          urgent ? (
             <View style={styles.right}>
               <RowAmount value={inr(r.amount)} />
-              <Pill label="Tomorrow" tone="warn" small />
+              <Pill label={when} tone="warn" small />
             </View>
           ) : (
             <RowAmount value={inr(r.amount)} />
           )
         }
-        accessibilityLabel={`${r.name}, ${inr(r.amount)}, due ${relativeDay(r.nextDate, today)}`}
+        accessibilityLabel={`${r.name}, ${inr(r.amount)}, due ${when}`}
         onPress={() => setEditing(r)}
       />
     );
@@ -111,6 +113,15 @@ export function RecurringScreen() {
     .filter((r) => r.kind !== 'subscription' || r.amount >= LIST_SUBSCRIPTION_FROM)
     .filter((r) => show(r) || (filter === 'income' && r.kind === 'income'))
     .sort((a, b) => a.nextDate.localeCompare(b.nextDate));
+
+  if (recurring.isLoadingError) {
+    return (
+      <Screen gap={space[20]}>
+        <TopBar title="Recurring" />
+        <LoadError what="your repeating payments" onRetry={() => void recurring.refetch()} />
+      </Screen>
+    );
+  }
 
   return (
     <SheetOver

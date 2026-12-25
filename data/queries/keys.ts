@@ -14,9 +14,7 @@ export const qk = {
   assets: ['assets'],
   liabilities: ['liabilities'],
   history: ['history'],
-  notifications: ['notifications'],
   aiResponses: ['aiResponses'],
-  insights: ['insights'],
   devices: ['devices'],
   recentSearches: ['recentSearches'],
 } as const;

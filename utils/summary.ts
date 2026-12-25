@@ -128,7 +128,10 @@ export interface AccountActivity {
   moved: Rupees;
 }
 
-/** Account details KPIs: money in, spending out, and transfers moved out this month. */
+/**
+ * Account details KPIs: money in, money paid out, and transfers moved out this month. A group expense
+ * paid from the account left it in full, whatever the others owe you for it.
+ */
 export function accountActivity(
   txs: readonly Transaction[],
   accountId: ID,
@@ -138,7 +141,7 @@ export function accountActivity(
   for (const t of inMonth(txs, month)) {
     if (t.type === 'income' && t.accountId === accountId) res.in += t.amount;
     if (t.type === 'transfer' && t.toAccountId === accountId) res.in += t.amount;
-    if (t.type === 'expense' && t.accountId === accountId) res.out += t.amount;
+    if ((t.type === 'expense' || t.type === 'split') && t.accountId === accountId) res.out += t.amount;
     if (t.type === 'transfer' && t.accountId === accountId) res.moved += t.amount;
   }
   return res;

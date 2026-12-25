@@ -14,6 +14,8 @@ Covers:
 """
 
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from decimal import Decimal
 
 import httpx
@@ -363,12 +365,27 @@ async def test_06_account_strict_ownership_and_unauthorized_access(
         assert Decimal(db_acc.balance) == Decimal("999999.00")
 
 
+@asynccontextmanager
+async def platform_category() -> AsyncIterator[None]:
+    """A category shared by all users. Only an admin adds these, so a new database has none."""
+    async with AsyncSessionLocal() as session:
+        category = Category(
+            name=f"Platform {uuid.uuid4().hex[:6]}", category_type="expense", is_default=True
+        )
+        session.add(category)
+        await session.commit()
+        yield
+        await session.delete(category)
+        await session.commit()
+
+
 @pytest.mark.asyncio
 async def test_07_get_system_categories(async_client: httpx.AsyncClient) -> None:
     """Test retrieving system default categories with type and active filters."""
     _, headers = await register_and_login(async_client, "Deepak Verma")
 
-    resp = await async_client.get("/categories", headers=headers)
+    async with platform_category():
+        resp = await async_client.get("/categories", headers=headers)
     assert resp.status_code == 200
     categories = resp.json()
     assert len(categories) > 0
@@ -512,15 +529,16 @@ async def test_10_patch_custom_category_and_protect_system_category(
     assert updated["is_active"] is False
 
     # 2. Find a system category
-    all_cats = (await async_client.get("/categories", headers=headers)).json()
-    system_cat = next(c for c in all_cats if c["is_default"] is True)
+    async with platform_category():
+        all_cats = (await async_client.get("/categories", headers=headers)).json()
+        system_cat = next(c for c in all_cats if c["is_default"] is True)
 
-    # Attempt to modify default platform category -> 403 Forbidden
-    sys_patch_resp = await async_client.patch(
-        f"/categories/{system_cat['id']}",
-        headers=headers,
-        json={"name": "Hacked System Category"},
-    )
+        # Attempt to modify default platform category -> 403 Forbidden
+        sys_patch_resp = await async_client.patch(
+            f"/categories/{system_cat['id']}",
+            headers=headers,
+            json={"name": "Hacked System Category"},
+        )
     assert sys_patch_resp.status_code == 403
     assert "Default platform categories cannot be modified" in sys_patch_resp.json()["detail"]
 

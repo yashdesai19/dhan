@@ -23,9 +23,9 @@ export interface SplitInput {
   items?: SplitItem[];
 }
 
-/** Splits `amount` in whole rupees; any remainder goes to the first members so totals match. */
-function evenly(amount: Rupees, ids: readonly ID[]): Record<ID, Rupees> {
-  const out: Record<ID, Rupees> = {};
+/** Splits a whole number of units; any remainder goes to the first members so totals match. */
+function evenly(amount: number, ids: readonly ID[]): Record<ID, number> {
+  const out: Record<ID, number> = {};
   if (ids.length === 0) return out;
   const base = Math.floor(amount / ids.length);
   let rem = amount - base * ids.length;
@@ -36,10 +36,10 @@ function evenly(amount: Rupees, ids: readonly ID[]): Record<ID, Rupees> {
   return out;
 }
 
-/** Proportional split by weights, rounded to rupees, remainder to the largest weight. */
-function byWeights(amount: Rupees, weights: Record<ID, number>, ids: readonly ID[]): Record<ID, Rupees> {
+/** Proportional split of whole units by weights, remainder to the largest weight. */
+function byWeights(amount: number, weights: Record<ID, number>, ids: readonly ID[]): Record<ID, number> {
   const total = ids.reduce((s, id) => s + (weights[id] ?? 0), 0);
-  const out: Record<ID, Rupees> = {};
+  const out: Record<ID, number> = {};
   if (total <= 0) {
     for (const id of ids) out[id] = 0;
     return out;
@@ -57,42 +57,54 @@ function byWeights(amount: Rupees, weights: Record<ID, number>, ids: readonly ID
   return out;
 }
 
+/** Rupees as they are stored, to the paisa: adding up 0.1s must not leave a crumb behind. */
+export const toPaise = (rupees: Rupees): Rupees => Math.round(rupees * 100) / 100;
+
+/** Whole rupees when the total is whole; when it has paise the shares do too, or they can't add up. */
 export function computeShares(method: SplitMethod, input: SplitInput): Record<ID, Rupees> {
   const ids = input.memberIds;
+  const perRupee = Number.isInteger(input.amount) ? 1 : 100;
+  const total = Math.round(input.amount * perRupee);
+  const inRupees = (units: Record<ID, number>): Record<ID, Rupees> =>
+    Object.fromEntries(ids.map((id) => [id, (units[id] ?? 0) / perRupee]));
   switch (method) {
-    case 'equal': {
-      const inc = ids.filter((id) => input.included?.[id] ?? true);
-      const out = evenly(input.amount, inc);
-      for (const id of ids) out[id] = out[id] ?? 0;
-      return out;
-    }
-    case 'exact': {
-      const out: Record<ID, Rupees> = {};
-      for (const id of ids) out[id] = Math.max(0, Math.round(input.exact?.[id] ?? 0));
-      return out;
-    }
+    case 'equal':
+      return inRupees(
+        evenly(
+          total,
+          ids.filter((id) => input.included?.[id] ?? true),
+        ),
+      );
+    case 'exact':
+      return Object.fromEntries(ids.map((id) => [id, Math.max(0, toPaise(input.exact?.[id] ?? 0))]));
     case 'percent': {
-      const out: Record<ID, Rupees> = {};
-      for (const id of ids) out[id] = Math.round((input.amount * (input.percent?.[id] ?? 0)) / 100);
-      return out;
+      const percent = input.percent ?? {};
+      // Rounding each one alone can miss the total by a rupee (33, 33 and 34% of ₹50)
+      if (toPaise(ids.reduce((s, id) => s + (percent[id] ?? 0), 0)) === 100)
+        return inRupees(byWeights(total, percent, ids));
+      return inRupees(
+        Object.fromEntries(ids.map((id) => [id, Math.round((total * (percent[id] ?? 0)) / 100)])),
+      );
     }
     case 'shares':
-      return byWeights(input.amount, input.shares ?? {}, ids);
+      return inRupees(byWeights(total, input.shares ?? {}, ids));
     case 'itemwise': {
-      const out: Record<ID, Rupees> = {};
-      for (const id of ids) out[id] = 0;
+      const units: Record<ID, number> = {};
       for (const item of input.items ?? []) {
-        const part = evenly(item.amount, item.memberIds);
-        for (const [id, v] of Object.entries(part)) out[id] = (out[id] ?? 0) + v;
+        const part = evenly(Math.round(item.amount * perRupee), item.memberIds);
+        for (const [id, v] of Object.entries(part)) units[id] = (units[id] ?? 0) + v;
       }
-      return out;
+      return inRupees(units);
     }
   }
 }
 
 export function sumShares(shares: Record<ID, Rupees>): Rupees {
-  return Object.values(shares).reduce((s, v) => s + v, 0);
+  return toPaise(Object.values(shares).reduce((s, v) => s + v, 0));
 }
+
+/** Everyone's percentage before any is typed: the same for all, adding up to 100. */
+export const evenPercents = (ids: readonly ID[]): Record<ID, number> => evenly(100, ids);
 
 /**
  * Pairwise balance between `me` and each other person.
@@ -134,13 +146,14 @@ export interface Position {
 }
 
 export function position(balances: Record<ID, Rupees>): Position {
+  const byPerson = Object.fromEntries(Object.entries(balances).map(([id, v]) => [id, toPaise(v)]));
   let owed = 0;
   let owe = 0;
-  for (const v of Object.values(balances)) {
+  for (const v of Object.values(byPerson)) {
     if (v > 0) owed += v;
     else owe += -v;
   }
-  return { byPerson: balances, owed, owe, net: owed - owe };
+  return { byPerson, owed: toPaise(owed), owe: toPaise(owe), net: toPaise(owed - owe) };
 }
 
 /** Overall position across every group, after recorded settlements. */
@@ -152,19 +165,49 @@ export function overallPosition(
   return position(applySettlements(pairwiseBalances(expenses, me), settlements, me));
 }
 
-export function groupPosition(expenses: readonly GroupExpense[], groupId: ID, me: ID): Position {
-  return position(
-    pairwiseBalances(
-      expenses.filter((e) => e.groupId === groupId),
-      me,
-    ),
+/**
+ * Position inside one group. People settle everything between them, not one group's part of it, so a
+ * payment clears their oldest groups first: what is still open sits in the newest ones.
+ */
+export function groupPosition(
+  expenses: readonly GroupExpense[],
+  groupId: ID,
+  me: ID,
+  settlements: readonly Settlement[] = [],
+): Position {
+  const oldestFirst = [...expenses].sort((a, b) => a.date.localeCompare(b.date));
+  const groupIds = [...new Set(oldestFirst.map((e) => e.groupId))];
+  const byGroup = new Map(
+    groupIds.map((id) => [
+      id,
+      pairwiseBalances(
+        expenses.filter((e) => e.groupId === id),
+        me,
+      ),
+    ]),
   );
+  const settled = applySettlements({}, settlements, me);
+  const here = { ...byGroup.get(groupId) };
+  for (const person of Object.keys(here)) {
+    const paid = settled[person];
+    if (paid === undefined) continue;
+    const inEach = groupIds.map((id) => ({ id, balance: byGroup.get(id)?.[person] ?? 0 }));
+    let left = toPaise(inEach.reduce((s, g) => s + g.balance, paid));
+    here[person] = 0;
+    for (const g of inEach.reverse()) {
+      if (Math.sign(g.balance) !== Math.sign(left)) continue;
+      const part = left > 0 ? Math.min(left, g.balance) : Math.max(left, g.balance);
+      if (g.id === groupId) here[person] = part;
+      left = toPaise(left - part);
+    }
+  }
+  return position(here);
 }
 
 /** "you lent ₹9,000" / "you borrowed ₹600" for one group expense. */
 export function myShareOf(e: GroupExpense, me: ID): { kind: 'lent' | 'borrowed' | 'none'; amount: Rupees } {
   const mine = e.shares[me] ?? 0;
-  if (e.paidBy === me) return { kind: 'lent', amount: e.amount - mine };
+  if (e.paidBy === me) return { kind: 'lent', amount: toPaise(e.amount - mine) };
   if (mine > 0) return { kind: 'borrowed', amount: mine };
   return { kind: 'none', amount: 0 };
 }

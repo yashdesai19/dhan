@@ -350,8 +350,9 @@ describe('reports and budgets use the categories a person has', () => {
     const top = topByAverage([], txs, ['d', 'none', 'c', 'big', 'b'], SEP);
     expect(top).toEqual(['big', 'b', 'c', 'd']);
     const { total, split } = suggestBudget([], txs, top, SEP);
-    expect(total).toBe(6000);
-    expect(split).toEqual({ big: 6000 });
+    // One month of use is averaged over that month, not over three
+    expect(total).toBe(18000);
+    expect(split).toEqual({ big: 17700, b: 100, c: 100, d: 100 });
     expect(suggestBudget([], [], [], SEP)).toEqual({ total: 0, split: {} });
   });
 

@@ -66,7 +66,9 @@ export function SettingsScreen() {
         <ListRow
           leading={<IconTile icon="lock" size="sm" />}
           title={appLockAvailable ? 'Security and app lock' : 'Security'}
-          subtitle={!appLockAvailable ? 'Account and devices' : p.appLock ? 'App lock is on' : 'App lock is off'}
+          subtitle={
+            !appLockAvailable ? 'Account and devices' : p.appLock ? 'App lock is on' : 'App lock is off'
+          }
           chevron
           onPress={() => router.push('/settings/security')}
         />

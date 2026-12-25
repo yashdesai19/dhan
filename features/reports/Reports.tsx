@@ -3,7 +3,6 @@ import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
 import {
-  Banner,
   Button,
   Card,
   CategoryBars,
@@ -40,7 +39,7 @@ import {
 } from '@/utils/reports';
 import { monthTotals, spendingBreakdown } from '@/utils/summary';
 
-function OfflineError({ onRetry }: { onRetry: () => void }) {
+function LoadFailed({ onRetry }: { onRetry: () => void }) {
   const c = useColors();
   return (
     <View
@@ -54,7 +53,7 @@ function OfflineError({ onRetry }: { onRetry: () => void }) {
         Couldn’t load your reports
       </Text>
       <Text variant="small" color="muted" align="center">
-        This needs a connection. Your transactions are safe on this phone.
+        Nothing is lost. Check your connection and try again.
       </Text>
       <View style={styles.retry}>
         <Button label="Try again" kind="secondary" size="sm" icon="repeat" onPress={onRetry} />
@@ -101,22 +100,18 @@ export function ReportsScreen() {
     };
   }, [history.data, money, month, period, books, assets.data, liabilities.data]);
 
-  const offline = history.isError;
+  const failed = !!money.error || history.isError;
+  const refetch = () => void Promise.all([money.refetch(), history.refetch()]);
   const loading = money.loading || history.isPending;
   const prev = view.span.previousLabel;
 
   return (
     <Screen
       gap={space[18]}
-      refresh={{ refreshing: history.isRefetching, onRefresh: () => void history.refetch() }}
+      refresh={{ refreshing: money.refreshing || history.isRefetching, onRefresh: refetch }}
     >
       <TopBar title={isBusiness ? (book?.name ?? 'Reports') : 'Reports'} />
-      {offline ? (
-        <Banner icon="wifioff" tone="neutral">
-          You’re offline. Anything you add will sync when you’re back.
-        </Banner>
-      ) : null}
-      {!offline ? (
+      {!failed ? (
         <SegmentedControl
           accessibilityLabel="Report period"
           value={period}
@@ -128,7 +123,7 @@ export function ReportsScreen() {
           ]}
         />
       ) : null}
-      {!offline ? (
+      {!failed ? (
         <View style={styles.between}>
           <Text variant="body" weight="semibold">
             {view.span.title}
@@ -136,12 +131,12 @@ export function ReportsScreen() {
           <Text variant="meta" color="muted">{`vs ${prev}`}</Text>
         </View>
       ) : null}
-      <View style={styles.grid}>
-        <View style={styles.gridRow}>
-          <KpiTile label={isBusiness ? 'Sales' : 'Earned'} value={inr(view.totals.income)} />
-          <KpiTile label={isBusiness ? 'Expenses' : 'Spent'} value={inr(view.totals.spent)} />
-        </View>
-        {!offline ? (
+      {!money.error ? (
+        <View style={styles.grid}>
+          <View style={styles.gridRow}>
+            <KpiTile label={isBusiness ? 'Sales' : 'Earned'} value={inr(view.totals.income)} />
+            <KpiTile label={isBusiness ? 'Expenses' : 'Spent'} value={inr(view.totals.spent)} />
+          </View>
           <View style={styles.gridRow}>
             <KpiTile
               label={isBusiness ? 'Profit' : 'Saved'}
@@ -154,15 +149,10 @@ export function ReportsScreen() {
               tone={view.totals.net >= 0 ? 'income' : undefined}
             />
           </View>
-        ) : null}
-      </View>
-      {offline ? (
-        <>
-          <Text variant="caption" color="muted">
-            Last updated 10:42 am
-          </Text>
-          <OfflineError onRetry={() => void history.refetch()} />
-        </>
+        </View>
+      ) : null}
+      {failed ? (
+        <LoadFailed onRetry={refetch} />
       ) : loading ? (
         <Skeleton width="100%" height={220} radius={radius.card} />
       ) : (
@@ -240,25 +230,31 @@ export function ReportsScreen() {
             })}
           </ListCard>
           <SectionHeader title="Top expenses" />
-          <ListCard>
-            {view.top.map((t) => {
-              const cat = money.categories.find((x) => x.id === t.categoryId);
-              return (
-                <ListRow
-                  key={t.id}
-                  leading={<IconTile icon={cat?.icon ?? 'receipt'} />}
-                  title={t.title}
-                  subtitle={`${cat?.short ?? ''} · ${dayMonth(t.date)}`}
-                  trailing={<RowAmount value={inr(t.amount)} />}
-                  onPress={() => router.push(`/transactions/${t.id}`)}
-                />
-              );
-            })}
-          </ListCard>
+          {view.top.length === 0 ? (
+            <Text variant="small" color="muted">
+              No expenses in this period.
+            </Text>
+          ) : (
+            <ListCard>
+              {view.top.map((t) => {
+                const cat = money.categories.find((x) => x.id === t.categoryId);
+                return (
+                  <ListRow
+                    key={t.id}
+                    leading={<IconTile icon={cat?.icon ?? 'receipt'} />}
+                    title={t.title}
+                    subtitle={[cat?.short, dayMonth(t.date)].filter(Boolean).join(' · ')}
+                    trailing={<RowAmount value={inr(t.amount)} />}
+                    onPress={() => router.push(`/transactions/${t.id}`)}
+                  />
+                );
+              })}
+            </ListCard>
+          )}
           <Text variant="meta" color="muted">
-            Your share of group expenses, like rent and trips, counts as spending once you settle up.
+            For a group expense you paid, only your own share counts as spending.
           </Text>
-          {history.hasNetWorth ? (
+          {history.hasNetWorth && assets.data && liabilities.data ? (
             <ListCard>
               <ListRow
                 leading={<IconTile icon="trend" tone="primary" size="lg" />}

@@ -1,17 +1,18 @@
 import { useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { File, Paths } from 'expo-file-system';
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import { Banner, Button, IconButton, KpiTile, Screen, Text, TopBar } from '@/components';
 import { BookSwitcher } from '@/features/shared/BookSwitcher';
 import { useActiveBook, useMoneyData, useToday } from '@/features/shared/hooks';
+import { LoadError } from '@/features/shared/LoadError';
 import { space } from '@/theme';
 import { ALL_BOOKS_ID, profitAndLoss } from '@/utils/books';
 import { monthYear, shiftMonth } from '@/utils/dates';
 import { exportRows, statementHtml, toCsv } from '@/utils/export';
 import { inr, plural } from '@/utils/format';
+import { shareCsv, sharePdf } from '@/utils/shareFile';
+
+const VERB = Platform.OS === 'web' ? 'Save' : 'Share';
 
 export function ExportScreen() {
   const today = useToday();
@@ -38,13 +39,9 @@ export function ExportScreen() {
     setError(null);
     setBusy(kind);
     try {
-      if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing isn’t available on this device.');
-      let uri: string;
+      const title = `${bookName} · ${monthYear(month)}`;
       if (kind === 'csv') {
-        const file = new File(Paths.cache, `${fileBase}.csv`);
-        file.create({ overwrite: true });
-        file.write(toCsv(view.rows));
-        uri = file.uri;
+        await shareCsv(toCsv(view.rows), fileBase, title);
       } else {
         const html = statementHtml({
           bookName,
@@ -53,19 +50,23 @@ export function ExportScreen() {
           pl: view.pl,
           rows: view.rows,
         });
-        uri = (await Print.printToFileAsync({ html })).uri;
+        await sharePdf(html, title);
       }
-      await Sharing.shareAsync(uri, {
-        mimeType: kind === 'csv' ? 'text/csv' : 'application/pdf',
-        dialogTitle: `${bookName} · ${monthYear(month)}`,
-        UTI: kind === 'csv' ? 'public.comma-separated-values-text' : 'com.adobe.pdf',
-      });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Couldn’t create the file. Try again.');
     } finally {
       setBusy(null);
     }
   };
+
+  if (money.error) {
+    return (
+      <Screen>
+        <TopBar title="Export data" />
+        <LoadError what="your entries" onRetry={() => void money.refetch()} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen gap={space[20]}>
@@ -98,14 +99,14 @@ export function ExportScreen() {
         } summary and every entry; the Excel file lists every entry.`}
       </Text>
       <Button
-        label="Share PDF"
+        label={`${VERB} PDF`}
         icon="doc"
         loading={busy === 'pdf'}
         disabled={!!busy || money.loading}
         onPress={() => void share('pdf')}
       />
       <Button
-        label="Share Excel (CSV)"
+        label={`${VERB} Excel (CSV)`}
         kind="secondary"
         icon="download"
         loading={busy === 'csv'}

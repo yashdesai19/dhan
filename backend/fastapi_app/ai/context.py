@@ -92,10 +92,16 @@ class UserFinanceReader:
         summary = await budget_service.get_budget_summary(
             self._db, self._user_id, month_key(year, month)
         )
+        spent = summary.spent
+        if summary.limit == 0:
+            # With no budget there is nothing to add up: say what the month really cost
+            period = Period(year, month, self._tz)
+            report = await ReportService.monthly(self._db, self._user_id, period, trend_months=1)
+            spent = report.spent
         return {
             "month": month_label(year, month),
             "limit": _money(summary.limit),
-            "spent": _money(summary.spent),
+            "spent": _money(spent),
             "remaining": _money(summary.remaining),
             "percentage_used": summary.percentage_used,
             "tone": summary.tone,

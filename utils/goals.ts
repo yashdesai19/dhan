@@ -13,6 +13,8 @@ export interface GoalProgress {
   /** Rupees a month needed to hit the target date. */
   monthly: Rupees;
   status: GoalStatus;
+  /** Its date has passed and there is still some to save. */
+  overdue: boolean;
   /** Row pill copy: "Behind", "On track", or "₹12,500/mo". */
   pill: string;
 }
@@ -24,7 +26,8 @@ export function goalSaved(goal: Goal): Rupees {
 export function goalProgress(goal: Goal, today: string): GoalProgress {
   const saved = goalSaved(goal);
   const left = Math.max(0, goal.target - saved);
-  const pct = percent(saved, goal.target);
+  // 100% is for a goal that is reached, not one that is ₹20 short of it
+  const pct = left > 0 ? Math.min(99, percent(saved, goal.target)) : percent(saved, goal.target);
   const monthsLeft = Math.max(1, monthsUntil(today, goal.targetDate));
   const monthly = Math.round(left / monthsLeft);
   const span = Math.max(1, daysBetween(goal.createdAt, goal.targetDate));
@@ -39,7 +42,8 @@ export function goalProgress(goal: Goal, today: string): GoalProgress {
         : pct >= 50
           ? 'On track'
           : `${inr(monthly)}/mo`;
-  return { saved, left, pct, monthsLeft, monthly, status, pill };
+  const overdue = left > 0 && goal.targetDate < today;
+  return { saved, left, pct, monthsLeft, monthly, status, overdue, pill };
 }
 
 export function goalsTotals(goals: readonly Goal[]): { saved: Rupees; left: Rupees; count: number } {

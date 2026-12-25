@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Modal, Platform, StyleSheet, View } from 'react-native';
+import { Keyboard, Modal, Platform, StyleSheet, View, type EmitterSubscription } from 'react-native';
 import * as Linking from 'expo-linking';
 import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -52,6 +52,17 @@ export function AppUpdateModal() {
 
   useEffect(() => {
     let active = true;
+    let typing: EmitterSubscription | undefined;
+
+    // The answer comes seconds after opening, often in the middle of typing an email or password:
+    // opening then would close the keyboard and swallow the next letters
+    function show(atOnce = false) {
+      if (atOnce || !Keyboard.isVisible()) return setVisible(true);
+      typing = Keyboard.addListener('keyboardDidHide', () => {
+        typing?.remove();
+        setVisible(true);
+      });
+    }
 
     async function checkVersion() {
       try {
@@ -65,7 +76,7 @@ export function AppUpdateModal() {
               download_url: '',
               release_notes: 'New improvements and fixes are ready. Tap Update to restart DHAN with them.',
             });
-            setVisible(true);
+            show();
             return;
           }
         }
@@ -89,8 +100,9 @@ export function AppUpdateModal() {
         if (active && data.latest_version && isNewerVersion(data.latest_version, currentVersion)) {
           // Installs older than min_version can no longer work with the server: no "Later"
           const tooOld = !!data.min_version && isNewerVersion(data.min_version, currentVersion);
-          setUpdateInfo({ ...data, force_update: data.force_update || tooOld });
-          setVisible(true);
+          const force = data.force_update || tooOld;
+          setUpdateInfo({ ...data, force_update: force });
+          show(force);
         }
       } catch {
         // Silently skip if network is unreachable or offline
@@ -100,6 +112,7 @@ export function AppUpdateModal() {
     void checkVersion();
     return () => {
       active = false;
+      typing?.remove();
     };
   }, []);
 
@@ -119,6 +132,10 @@ export function AppUpdateModal() {
       } catch (err) {
         console.warn('Update download failed:', err);
         setDownloading(false);
+        setUpdateInfo({
+          ...updateInfo,
+          release_notes: 'Couldn’t download the update. Check your connection and try again.',
+        });
       }
       return;
     }
@@ -211,7 +228,7 @@ export function AppUpdateModal() {
           </View>
 
           <View style={styles.pillWrapper}>
-            <Pill label={`v${updateInfo.latest_version} Available`} tone="solid" small />
+            <Pill label={kind === 'ota' ? 'Ready to install' : `v${updateInfo.latest_version} Available`} tone="solid" small />
           </View>
 
           <Text variant="heading" align="center" style={styles.title}>
@@ -240,7 +257,9 @@ export function AppUpdateModal() {
             </View>
           ) : (
             <Text variant="meta" color="faint" align="center" style={styles.versionSub}>
-              Current: v{currentVersion} → New: v{updateInfo.latest_version}
+              {kind === 'ota'
+                ? `Current: v${currentVersion}`
+                : `Current: v${currentVersion} → New: v${updateInfo.latest_version}`}
             </Text>
           )}
 

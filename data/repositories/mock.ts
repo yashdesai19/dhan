@@ -11,7 +11,6 @@ import type {
   Book,
   Budget,
   Category,
-  Insights,
   CategoryBudget,
   CategoryKind,
   Goal,
@@ -29,6 +28,7 @@ import type {
   User,
 } from '@/types/domain';
 import { BUSINESS_CATEGORIES, PERSONAL_BOOK_ID, bookOf, shortLabel } from '@/utils/categories';
+import { sumShares, toPaise } from '@/utils/splits';
 import { applyEffects, balanceEffects } from '@/utils/summary';
 import { MockError, simulate } from './simulate';
 
@@ -79,9 +79,7 @@ export const readRepo = {
   assets: () => read('assets'),
   liabilities: () => read('liabilities'),
   history: () => simulate(() => db.get().history, { readsReports: true }),
-  notifications: () => read('notifications'),
   aiResponses: () => read('aiResponses'),
-  insights: (): Promise<Insights | null> => read('insights'),
   devices: () => read('devices'),
   recentSearches: () => read('recentSearches'),
 };
@@ -439,16 +437,20 @@ export interface NewGroupExpense {
   method: SplitMethod;
   shares: Record<ID, Rupees>;
   accountId?: ID;
+  /** Your expense that this is the group side of: its entry goes, and this payment takes its place. */
+  replacesId?: ID;
 }
 
 export const splitsRepo = {
-  addExpense: (e: NewGroupExpense) =>
+  addExpense: ({ accountId, replacesId, ...e }: NewGroupExpense) =>
     simulate(() => {
-      const assigned = Object.values(e.shares).reduce((s, v) => s + v, 0);
       if (!(e.amount > 0)) throw new MockError('Enter an amount.', 'invalid');
-      if (assigned !== e.amount) throw new MockError('Shares must add up to the total.', 'invalid');
+      if (sumShares(e.shares) !== toPaise(e.amount))
+        throw new MockError('Shares must add up to the total.', 'invalid');
       const me = db.get().user.id;
-      const ge: GroupExpense = { id: db.id('ge'), icon: 'receipt', date: today(), ...e };
+      const replaced = replacesId ? removeTx(replacesId) : undefined;
+      const date = replaced?.date ?? today();
+      const ge: GroupExpense = { id: db.id('ge'), icon: 'receipt', date, ...e };
       db.update((s) => ({ ...s, groupExpenses: [ge, ...s.groupExpenses] }));
       if (e.paidBy === me) {
         const group = db.get().groups.find((g) => g.id === e.groupId);
@@ -456,11 +458,12 @@ export const splitsRepo = {
           id: db.id('t'),
           type: 'split',
           title: e.title,
-          accountId: e.accountId ?? 'hdfc',
+          accountId: accountId ?? 'hdfc',
           amount: e.amount,
-          lentAmount: e.amount - (e.shares[me] ?? 0),
-          date: today(),
-          time: nowTime(),
+          lentAmount: toPaise(e.amount - (e.shares[me] ?? 0)),
+          date,
+          time: replaced?.time ?? nowTime(),
+          note: replaced?.note,
           groupId: e.groupId,
           groupExpenseId: ge.id,
           detail: `${group?.name ?? 'Group'} · you paid, split ${Object.values(e.shares).filter((v) => v > 0).length} ways`,
@@ -484,7 +487,7 @@ export const splitsRepo = {
         id: db.id('s'),
         fromId: p.direction === 'pay' ? me : p.withId,
         toId: p.direction === 'pay' ? p.withId : me,
-        amount: Math.round(p.amount),
+        amount: toPaise(p.amount),
         method: p.method,
         date: today(),
       };
@@ -497,9 +500,26 @@ export const splitsRepo = {
       const id = db.id('g');
       db.update((s) => ({
         ...s,
-        groups: [...s.groups, { id, name: g.name.trim(), memberIds: [s.user.id], createdAt: today() }],
+        groups: [
+          ...s.groups,
+          { id, name: g.name.trim(), memberIds: [s.user.id], createdAt: today(), createdBy: s.user.id },
+        ],
       }));
       return id;
+    }),
+  /** Only the demo's own people can be added: "Karan" by an email that starts with their name. */
+  addMember: (groupId: ID, email: string) =>
+    simulate(() => {
+      const name = email.trim().split('@')[0]?.toLowerCase();
+      const person = db.get().people.find((p) => p.name.toLowerCase() === name);
+      if (!person) throw new MockError(`${email.trim()} doesn’t have a DHAN account yet.`, 'invalid');
+      db.update((s) => ({
+        ...s,
+        groups: s.groups.map((g) =>
+          g.id === groupId ? { ...g, memberIds: [...new Set([...g.memberIds, person.id])] } : g,
+        ),
+      }));
+      return groupId;
     }),
   undoSettlement: (id: ID) =>
     simulate(() => {
@@ -522,7 +542,7 @@ export interface NewRecurring {
   note?: string;
   auto?: boolean;
 }
-export type RecurringPatch = Partial<Pick<Recurring, 'name' | 'amount' | 'nextDate'>>;
+export type RecurringPatch = Partial<Pick<Recurring, 'name' | 'amount' | 'nextDate' | 'day'>>;
 
 export const recurringRepo = {
   create: (r: NewRecurring) =>
@@ -542,6 +562,7 @@ export const recurringRepo = {
             categoryId: r.categoryId ?? '',
             accountId: r.accountId,
             nextDate: r.nextDate,
+            day: r.day,
             auto: r.auto,
             note: r.note,
           },
@@ -598,7 +619,7 @@ export const netWorthRepo = {
           id: db.id('loan'),
           name: h.name.trim(),
           icon: LOAN_ICONS[t],
-          value: Math.round(h.value),
+          value: toPaise(h.value),
           note: LOAN_LABELS[t],
         };
         db.update((s) => ({ ...s, liabilities: [...s.liabilities, loan] }));
@@ -609,7 +630,7 @@ export const netWorthRepo = {
         name: h.name.trim(),
         kind: t,
         icon: ASSET_ICONS[t],
-        value: Math.round(h.value),
+        value: toPaise(h.value),
         updatedAt: today(),
       };
       db.update((s) => ({ ...s, assets: [...s.assets, asset] }));
@@ -633,7 +654,7 @@ export const goalsRepo = {
             id,
             name: g.name.trim(),
             icon: g.icon as Goal['icon'],
-            target: Math.round(g.target),
+            target: toPaise(g.target),
             targetDate: g.targetDate,
             createdAt: today(),
             contributions: [],
@@ -645,7 +666,7 @@ export const goalsRepo = {
   addContribution: (goalId: ID, amount: Rupees, accountId: ID) =>
     simulate(() => {
       if (!(amount > 0)) throw new MockError('Enter an amount.', 'invalid');
-      const c: GoalContribution = { id: db.id('c'), amount: Math.round(amount), accountId, date: today() };
+      const c: GoalContribution = { id: db.id('c'), amount: toPaise(amount), accountId, date: today() };
       db.update((s) => ({
         ...s,
         goals: s.goals.map((g) => (g.id === goalId ? { ...g, contributions: [c, ...g.contributions] } : g)),
@@ -666,21 +687,13 @@ export const goalsRepo = {
     }),
 };
 
-// ---------------------------------------------------------------- profile, notifications
+// ---------------------------------------------------------------- profile
 
 export const profileRepo = {
   update: (patch: Partial<Pick<User, 'name' | 'email' | 'phone'>>) =>
     simulate(() => {
       db.update((s) => ({ ...s, user: { ...s.user, ...patch } }));
       return db.get().user;
-    }),
-};
-
-export const notificationsRepo = {
-  markAllRead: () =>
-    simulate(() => {
-      db.update((s) => ({ ...s, notifications: s.notifications.map((n) => ({ ...n, unread: false })) }));
-      return db.get().notifications;
     }),
 };
 

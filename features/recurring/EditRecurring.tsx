@@ -19,12 +19,14 @@ function Body({ item }: { item: Recurring }) {
   const show = useToastStore((s) => s.show);
   const [name, setName] = useState(item.name);
   const [amount, setAmount] = useState(rupeeText(item.amount));
-  const [day, setDay] = useState(String(Number(item.nextDate.slice(8, 10))));
+  // Its own day, not the next date's: a bill of the 31st falls on the 30th in a shorter month
+  const startDay = item.day ?? Number(item.nextDate.slice(8, 10));
+  const [day, setDay] = useState(String(startDay));
   const [error, setError] = useState<string | null>(null);
 
   const dayNum = Number(day);
   const validDay = Number.isInteger(dayNum) && dayNum >= 1 && dayNum <= 31;
-  const moved = validDay && dayNum !== Number(item.nextDate.slice(8, 10));
+  const moved = validDay && dayNum !== startDay;
   // In the month it was due anyway, so a new day never adds a second entry to a month already done
   const sameMonth = nextDueDate(dayNum, `${item.nextDate.slice(0, 7)}-01`);
   const nextDate = !moved ? item.nextDate : sameMonth >= today ? sameMonth : nextDueDate(dayNum, today);
@@ -54,7 +56,11 @@ function Body({ item }: { item: Recurring }) {
           update.mutate(
             {
               id: item.id,
-              patch: { name: name.trim(), amount: rupeeValue(amount), ...(moved ? { nextDate } : {}) },
+              patch: {
+                name: name.trim(),
+                amount: rupeeValue(amount),
+                ...(moved ? { nextDate, day: dayNum } : {}),
+              },
             },
             { onSuccess: () => close(), onError },
           )

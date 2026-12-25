@@ -100,6 +100,8 @@ async def create_category(
         # App versions from before each book had its own categories add these themselves when
         # making a book. create_book does it now, and here they would land in Personal.
         raise _name_taken(clean_name, clean_type)
+    if data.parent_id is not None:
+        await get_category(db, user_id, data.parent_id)  # 404 unless they can see it
 
     existing = await _same_name(db, user_id, clean_name, clean_type, data.book_id)
     if existing is not None:

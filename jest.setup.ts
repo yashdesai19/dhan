@@ -59,6 +59,7 @@ export const mockRouter = {
   canGoBack: jest.fn(() => true),
   canDismiss: jest.fn(() => true),
   dismissAll: jest.fn(),
+  dismissTo: jest.fn(),
   navigate: jest.fn(),
   setParams: jest.fn(),
 };

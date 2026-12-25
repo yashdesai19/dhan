@@ -18,7 +18,7 @@ import {
   type Weight,
 } from '@/theme';
 import { fonts } from '@/theme/typography';
-import { inr, type Sign } from '@/utils/format';
+import { inr, inrExact, type Sign } from '@/utils/format';
 
 export interface TextProps extends AccessibilityProps {
   variant?: TextVariant;
@@ -74,13 +74,23 @@ export interface MoneyProps extends AccessibilityProps {
   amount: number;
   size?: MoneySize;
   sign?: Sign;
+  /** Shows the paise too, where one entry's amount is what matters. */
+  exact?: boolean;
   color?: ColorName;
   style?: StyleProp<TextStyle>;
   numberOfLines?: number;
 }
 
 /** Instrument Serif money: line height 1, −0.5 tracking, tabular figures (spec §4). */
-function MoneyBase({ amount, size = 'hero', sign = 'auto', color = 'ink', style, ...rest }: MoneyProps) {
+function MoneyBase({
+  amount,
+  size = 'hero',
+  sign = 'auto',
+  exact,
+  color = 'ink',
+  style,
+  ...rest
+}: MoneyProps) {
   const c = useColors();
   const fs = moneySizes[size];
   return (
@@ -91,7 +101,7 @@ function MoneyBase({ amount, size = 'hero', sign = 'auto', color = 'ink', style,
       numberOfLines={rest.numberOfLines ?? 1}
       style={[styles.money, { fontSize: fs, lineHeight: fs * 1.08, color: c[color] }, style]}
     >
-      {inr(amount, sign)}
+      {exact ? inrExact(amount, sign) : inr(amount, sign)}
     </RNText>
   );
 }

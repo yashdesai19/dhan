@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fastapi_app.api.deps import get_current_user, get_db
+from fastapi_app.core.periods import MONTH_PATTERN
 from fastapi_app.models.user import User
 from fastapi_app.schemas.recurring import (
     RecurringBatchTriggerResponse,
@@ -20,8 +21,6 @@ from fastapi_app.schemas.recurring import (
 from fastapi_app.services.recurring_service import RecurringService
 
 router = APIRouter(prefix="/recurring", tags=["Recurring Payments"])
-
-MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
 
 
 @router.post("", response_model=RecurringPaymentResponse, status_code=status.HTTP_201_CREATED)

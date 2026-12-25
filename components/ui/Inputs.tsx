@@ -1,5 +1,14 @@
 // TextField, AmountInput, Keypad, AmountDisplay.
-import { createContext, memo, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from 'react';
 import {
   Platform,
   StyleSheet,
@@ -25,8 +34,13 @@ import { Touchable } from './Touchable';
 
 // ---------------------------------------------------------------- TextField
 
+/** Set by a Screen: scrolls the box being typed in clear of the keyboard. */
+export const RevealField = createContext<() => void>(() => {});
+
 /** Draws the native input inside a TextField. Bottom sheets need their own kind. */
-export const renderPlainInput = (props: TextInputProps): ReactNode => <TextInput {...props} />;
+export const renderPlainInput = (props: TextInputProps & { ref?: Ref<TextInput> }): ReactNode => (
+  <TextInput {...props} />
+);
 export const RenderInput = createContext(renderPlainInput);
 
 export interface TextFieldProps extends Omit<TextInputProps, 'style'> {
@@ -37,6 +51,10 @@ export interface TextFieldProps extends Omit<TextInputProps, 'style'> {
   /** Forces the 2 pt focus ring (used by drawn states). */
   focused?: boolean;
   keyboardType?: KeyboardTypeOptions;
+  /** To focus it from another box. */
+  ref?: Ref<TextInput>;
+  /** The box that Next on the keyboard moves on to, with the keyboard still up. */
+  next?: RefObject<TextInput | null>;
 }
 
 /** Label above, 52 pt box, radius 14; focus 2 pt primary; error 2 pt expense + message (spec §3). */
@@ -46,12 +64,14 @@ export function TextField({
   hint,
   trailing,
   focused: forced,
+  next,
   onFocus,
   onBlur,
   ...input
 }: TextFieldProps) {
   const c = useColors();
   const renderInput = useContext(RenderInput);
+  const reveal = useContext(RevealField);
   const [focused, setFocused] = useState(false);
   const active = forced ?? focused;
   const border = error ? c.expense : active ? c.primary : c.line;
@@ -73,6 +93,11 @@ export function TextField({
         ]}
       >
         {renderInput({
+          ...(next && {
+            returnKeyType: 'next',
+            submitBehavior: 'submit',
+            onSubmitEditing: () => next.current?.focus(),
+          }),
           ...input,
           accessibilityLabel: label,
           accessibilityHint: error ?? hint,
@@ -81,6 +106,7 @@ export function TextField({
           cursorColor: c.primary,
           onFocus: (e) => {
             setFocused(true);
+            reveal();
             onFocus?.(e);
           },
           onBlur: (e) => {

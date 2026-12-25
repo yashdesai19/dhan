@@ -10,6 +10,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fastapi_app.core.periods import local_today
 from fastapi_app.models.account import Account
 from fastapi_app.models.category import Category
 from fastapi_app.models.recurring import RecurringPayment
@@ -141,9 +142,10 @@ def _advance_emi(payment: RecurringPayment) -> None:
     emi = meta.get("emi")
     if not isinstance(emi, dict):
         return
-    paid = int(emi.get("paid", 0)) + 1
-    total = int(emi.get("total", paid))
-    if "remaining" in emi:
+    # Any of these may be missing or null: metadata is whatever the client stored
+    paid = int(emi.get("paid") or 0) + 1
+    total = int(emi.get("total") or paid)
+    if emi.get("remaining") is not None:
         remaining = Decimal(str(emi["remaining"])) - payment.amount
     else:
         remaining = payment.amount * (total - paid)
@@ -269,9 +271,13 @@ class RecurringService:
             payment.amount = update_in.amount
         if update_in.frequency is not None:
             payment.frequency = update_in.frequency
-        if update_in.next_due_date is not None:
-            payment.next_due_date = update_in.next_due_date
-            payment.anchor_day = update_in.next_due_date.day
+        if update_in.next_due_date is not None or update_in.anchor_day is not None:
+            due = update_in.next_due_date or payment.next_due_date
+            payment.next_due_date = due
+            # Due on the 31st means 30 November next: that date must not turn it into the 30th
+            payment.anchor_day = effective_anchor_day(
+                due, update_in.anchor_day or payment.anchor_day
+            )
         if update_in.status is not None:
             payment.status = update_in.status
         if update_in.auto_pay is not None:
@@ -283,7 +289,7 @@ class RecurringService:
 
         # Re-activated without a new due date: resume from today, don't back-fill
         if not was_active and payment.status == "active" and update_in.next_due_date is None:
-            _skip_missed_occurrences(payment, date.today())
+            _skip_missed_occurrences(payment, local_today())
 
         payment.updated_at = datetime.now(UTC)
         await db.commit()
@@ -327,7 +333,7 @@ class RecurringService:
         payment = await _get_owned_payment(db, user_id, payment_id, for_update=True)
         if payment.status != "active":
             payment.status = "active"
-            _skip_missed_occurrences(payment, as_of_date or date.today())
+            _skip_missed_occurrences(payment, as_of_date or local_today())
         payment.updated_at = datetime.now(UTC)
         await db.commit()
         await db.refresh(payment)
@@ -344,7 +350,7 @@ class RecurringService:
 
         Only active payments count. Month figures go by next due date, as in utils/recurring.ts.
         """
-        today = as_of_date or date.today()
+        today = as_of_date or local_today()
         target_month = month or today.strftime("%Y-%m")
 
         query = select(RecurringPayment).where(
@@ -531,7 +537,7 @@ class RecurringService:
           skip what is already booked rather than double-posting.
         - Failures are isolated: the failing payment is rolled back and the batch carries on.
         """
-        cutoff_date = as_of_date or date.today()
+        cutoff_date = as_of_date or local_today()
         query = (
             select(
                 RecurringPayment.id,

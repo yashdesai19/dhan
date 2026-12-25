@@ -104,7 +104,7 @@ describe('Add', () => {
       date: '2026-08-15',
     });
     // Not in this month's list, so the message says where it went
-    expect(toast()?.message).toBe('Expense saved · Rent ₹1,501 · Sat 15 Aug');
+    expect(toast()?.message).toBe('Expense saved · Rent ₹1,500.50 · Sat 15 Aug');
   });
 
   it('can’t be given a day that hasn’t come yet', async () => {
@@ -572,8 +572,9 @@ describe('Report periods', () => {
     await add(400, '2026-04-10');
     show(book.id);
     open(<ReportsScreen />);
-    expect(await screen.findByText('September 2026')).toBeTruthy();
-    expect(screen.getAllByText('₹100').length).toBeGreaterThan(0);
+    expect(screen.getByText('September 2026')).toBeTruthy();
+    // The period is there at once, the figures when they have loaded
+    expect((await screen.findAllByText('₹100')).length).toBeGreaterThan(0);
     await press(screen.getByText('Quarter'));
     expect(screen.getByText('July – September 2026')).toBeTruthy();
     expect(screen.getByLabelText('Rent, down 25 percent from ₹400')).toBeTruthy();

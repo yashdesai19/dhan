@@ -22,6 +22,7 @@ import {
   TopBar,
   Touchable,
 } from '@/components';
+import { LoadError } from '@/features/shared/LoadError';
 import { radius, space, useColors, type ColorName } from '@/theme';
 import type { GroupExpense } from '@/types/domain';
 import { inr, plural } from '@/utils/format';
@@ -109,6 +110,15 @@ export function SplitsScreen() {
   const owed = Object.entries(s.overall.byPerson).filter(([, v]) => v > 0);
   const net = s.overall.net;
 
+  if (s.failed) {
+    return (
+      <Screen>
+        <TopBar title="Splits" />
+        <LoadError what="your splits" onRetry={s.refetch} />
+      </Screen>
+    );
+  }
+
   return (
     <Screen
       bottom="footer"
@@ -192,7 +202,7 @@ export function SplitsScreen() {
             </View>
           ) : null}
         </ListCard>
-      ) : (
+      ) : s.loading ? null : (
         <Card>
           <Text variant="body">You’re all square with everyone.</Text>
         </Card>
@@ -200,10 +210,15 @@ export function SplitsScreen() {
 
       <View style={styles.gap12}>
         <SectionHeader title="Groups" />
+        {!s.loading && !s.groups.length ? (
+          <Text variant="small" color="muted">
+            No groups yet. Make one for a trip or a flat, and split its costs there.
+          </Text>
+        ) : null}
         {s.groups.map((g) => {
           const gp = s.groupPos(g.id);
           const ex = s.expenses.filter((e) => e.groupId === g.id);
-          const latest = [...ex].sort((a, b) => b.amount - a.amount)[0];
+          const latest = [...ex].sort((a, b) => b.date.localeCompare(a.date))[0];
           const members = g.memberIds.map(s.person);
           if (g.about) {
             return (

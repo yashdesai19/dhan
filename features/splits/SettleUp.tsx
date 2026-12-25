@@ -19,7 +19,8 @@ import {
 import { useSettle } from '@/data/queries';
 import { iconSize, space } from '@/theme';
 import type { SettlementMethod } from '@/types/domain';
-import { groupIN, inr } from '@/utils/format';
+import { inrExact } from '@/utils/format';
+import { rupeeText, rupeeValue } from '@/utils/keypad';
 import { ME, useSplits } from './useSplits';
 
 const METHODS: { value: SettlementMethod; label: string }[] = [
@@ -37,10 +38,22 @@ function Body() {
   const balance = s.overall.byPerson[personId ?? ''] ?? 0;
   const pay = balance < 0;
   const full = Math.abs(balance);
-  const [partial, setPartial] = useState<number | null>(null);
+  /** What is typed for a part of it; null means all of it. */
+  const [partial, setPartial] = useState<string | null>(null);
   const [method, setMethod] = useState<SettlementMethod>('upi');
-  const amount = partial ?? full;
+  const amount = partial === null ? full : rupeeValue(partial);
   const me = s.person(ME);
+
+  if (!s.loading && full === 0) {
+    return (
+      <>
+        <Text variant="body" color="muted" align="center">
+          {`You and ${p.name} are all square. There’s nothing to settle.`}
+        </Text>
+        <Button label="Done" onPress={() => close()} />
+      </>
+    );
+  }
 
   return (
     <>
@@ -63,15 +76,19 @@ function Body() {
         </Text>
         <Money amount={amount} size="hero" />
         {partial === null ? (
-          <TextButton label="Pay part of it" size="sm" onPress={() => setPartial(full)} />
+          <TextButton
+            label={pay ? 'Pay part of it' : 'They paid part of it'}
+            size="sm"
+            onPress={() => setPartial(rupeeText(full))}
+          />
         ) : (
           <View style={styles.partial}>
             <TextField
               label="Amount"
-              value={amount ? `₹${groupIN(amount)}` : ''}
-              onChangeText={(v) => setPartial(Math.min(full, Number(v.replace(/[^\d]/g, '') || '0')))}
-              keyboardType="number-pad"
-              hint={`Up to ${inr(full)}`}
+              value={partial}
+              onChangeText={(v) => setPartial(rupeeText(rupeeValue(rupeeText(v)) > full ? full : v))}
+              keyboardType="decimal-pad"
+              hint={`Up to ${inrExact(full)}`}
               autoFocus
             />
           </View>
@@ -84,8 +101,13 @@ function Body() {
       <Banner icon="info" tone="neutral">
         DHAN records this payment. It doesn’t move any money.
       </Banner>
+      {settle.error ? (
+        <Banner icon="alert" tone="error">
+          {settle.error.message}
+        </Banner>
+      ) : null}
       <Button
-        label={`Record ${inr(amount)} payment`}
+        label={`Record ${inrExact(amount)} payment`}
         disabled={amount <= 0}
         loading={settle.isPending}
         onPress={() =>

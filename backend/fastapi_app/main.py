@@ -1,19 +1,16 @@
 """FastAPI Application Entrypoint."""
 
 import logging
+import mimetypes
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from pathlib import Path
-import mimetypes
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-
-# Register MIME types for mobile application packages
-mimetypes.add_type("application/vnd.android.package-archive", ".apk")
-mimetypes.add_type("application/octet-stream", ".ipa")
+from sqlalchemy.exc import DBAPIError
 
 from fastapi_app.ai.providers import AIProviderUnavailable
 from fastapi_app.api.v1.endpoints import (
@@ -34,6 +31,10 @@ from fastapi_app.api.v1.router import api_v1_router
 from fastapi_app.core.config import Settings, settings
 from fastapi_app.db.session import check_db_connection, engine
 from fastapi_app.schemas.health import HealthResponse
+
+# Register MIME types for mobile application packages
+mimetypes.add_type("application/vnd.android.package-archive", ".apk")
+mimetypes.add_type("application/octet-stream", ".ipa")
 
 logging.basicConfig(
     level=logging.INFO,
@@ -102,10 +103,9 @@ async def security_headers(request: Request, call_next):  # type: ignore[no-unty
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     path = request.url.path
-    if path.startswith("/downloads") or path.startswith("/assets") or path == "/" or path.endswith(".apk") or path.endswith(".ipa"):
-        response.headers["Cache-Control"] = "public, max-age=3600"
-    else:
-        response.headers.setdefault("Cache-Control", "no-store")
+    public = path == "/" or path.startswith(("/downloads", "/assets")) or path.endswith(".apk")
+    # A default only: the APK asks to be revalidated, so a new release isn't hidden for an hour
+    response.headers.setdefault("Cache-Control", "public, max-age=3600" if public else "no-store")
     if settings.is_production:
         response.headers.setdefault(
             "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
@@ -121,6 +121,25 @@ async def unhandled_error_handler(request: Request, exc: Exception) -> JSONRespo
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={"detail": "Internal server error."},
     )
+
+
+@app.exception_handler(DBAPIError)
+async def database_error_handler(request: Request, exc: DBAPIError) -> JSONResponse:
+    """What the database refuses to store is a problem with the request, not with the server."""
+    sqlstate = str(getattr(exc.orig, "sqlstate", None) or "")
+    if sqlstate.startswith("22"):  # data exception: too large, too long or not storable text
+        logger.warning("Refused value on %s %s: %s", request.method, request.url.path, sqlstate)
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content={"detail": "One of the values is too large or can't be stored."},
+        )
+    if sqlstate.startswith("23"):  # integrity: clashes with a row, or names one that is gone
+        logger.warning("Refused change on %s %s: %s", request.method, request.url.path, sqlstate)
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"detail": "This changed in the meantime. Refresh and try again."},
+        )
+    return await unhandled_error_handler(request, exc)
 
 
 @app.exception_handler(AIProviderUnavailable)
@@ -187,7 +206,9 @@ app.include_router(api_v1_router, prefix="/api")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 if STATIC_DIR.exists():
     if (STATIC_DIR / "assets").exists():
-        app.mount("/assets", StaticFiles(directory=str(STATIC_DIR / "assets")), name="static_assets")
+        app.mount(
+            "/assets", StaticFiles(directory=str(STATIC_DIR / "assets")), name="static_assets"
+        )
 
     @app.get("/downloads/dhan.apk", include_in_schema=False)
     @app.get("/download-apk", include_in_schema=False)
@@ -211,13 +232,16 @@ if STATIC_DIR.exists():
         )
 
     if (STATIC_DIR / "downloads").exists():
-        app.mount("/downloads", StaticFiles(directory=str(STATIC_DIR / "downloads")), name="static_downloads")
+        app.mount(
+            "/downloads",
+            StaticFiles(directory=str(STATIC_DIR / "downloads")),
+            name="static_downloads",
+        )
 
     @app.get("/", include_in_schema=False)
     async def serve_landing_page() -> FileResponse:
         index_file = STATIC_DIR / "index.html"
         return FileResponse(index_file)
-
 
 
 if __name__ == "__main__":

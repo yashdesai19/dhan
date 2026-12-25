@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from 'react';
+import type { UseQueryResult } from '@tanstack/react-query';
 
 import { useAccounts, useBooks, useCategories, useHistory, useTransactions } from '@/data/queries';
 import { today } from '@/mock/clock';
@@ -40,6 +41,13 @@ export function useSwitchBook() {
   );
 }
 
+/**
+ * What went wrong where there is nothing to show. When a refresh fails, the data from before is still
+ * on the screen, and that beats an error page.
+ */
+const loadError = (...queries: UseQueryResult<unknown>[]): Error | null =>
+  queries.find((q) => q.isLoadingError)?.error ?? null;
+
 /** Which money a screen reads: the book on show, every book, or Personal alone (budgets). */
 export type MoneyScope = 'active' | 'all' | 'personal';
 
@@ -55,19 +63,32 @@ export function useMoneyData(scope: MoneyScope = 'active') {
     [accounts.data, transactions.data, bookId],
   );
   const loading = accounts.isPending || categories.isPending || transactions.isPending;
-  const error = accounts.error ?? categories.error ?? transactions.error;
-  return {
-    accounts: scoped.accounts,
-    /** Every book's accounts, for naming the other end of a transfer between books. */
-    allAccounts: accounts.data ?? [],
-    /** Every book's categories, removed ones too: entries keep showing the one they had. */
-    categories: categories.data ?? [],
-    transactions: scoped.transactions,
-    loading,
-    error,
-    refetch: () => Promise.all([accounts.refetch(), categories.refetch(), transactions.refetch()]),
-    refreshing: accounts.isRefetching || transactions.isRefetching,
-  };
+  const error = loadError(accounts, categories, transactions);
+  const refreshing = accounts.isRefetching || transactions.isRefetching;
+  const { refetch: refetchAccounts } = accounts;
+  const { refetch: refetchCategories } = categories;
+  const { refetch: refetchTransactions } = transactions;
+  const refetch = useCallback(
+    () => Promise.all([refetchAccounts(), refetchCategories(), refetchTransactions()]),
+    [refetchAccounts, refetchCategories, refetchTransactions],
+  );
+  // One object until something in it changes, so what a screen works out from it is kept as well
+  return useMemo(
+    () => ({
+      accounts: scoped.accounts,
+      /** Every book's accounts, for naming the other end of a transfer between books. */
+      allAccounts: accounts.data ?? [],
+      /** Every book's categories, removed ones too: entries keep showing the one they had. */
+      categories: categories.data ?? [],
+      transactions: scoped.transactions,
+      loading,
+      /** Set only when there is nothing to show. */
+      error,
+      refetch,
+      refreshing,
+    }),
+    [scoped, accounts.data, categories.data, loading, error, refetch, refreshing],
+  );
 }
 
 /**
@@ -77,7 +98,8 @@ export function useMoneyData(scope: MoneyScope = 'active') {
 export function useScopedHistory(scope: Exclude<MoneyScope, 'all'> = 'active') {
   const server = useHistory();
   const { hasBusiness, id } = useActiveBook();
-  const { transactions } = useMoneyData(scope);
+  const money = useMoneyData(scope);
+  const { transactions } = money;
   const { month } = useToday();
   const single = hasBusiness && (scope === 'personal' || id !== ALL_BOOKS_ID);
   const data = useMemo(
@@ -86,8 +108,9 @@ export function useScopedHistory(scope: Exclude<MoneyScope, 'all'> = 'active') {
   );
   return {
     data,
-    isError: !single && server.isError,
-    isPending: !single && server.isPending,
+    /** True only when there are no months to show at all. */
+    isError: single ? !!money.error : server.isLoadingError,
+    isPending: single ? money.loading : server.isPending,
     isRefetching: server.isRefetching,
     refetch: server.refetch,
     /** False when this history has no net-worth figures. */

@@ -19,7 +19,6 @@ const impl: Pick<
   | 'recurringRepo'
   | 'netWorthRepo'
   | 'profileRepo'
-  | 'notificationsRepo'
   | 'aiRepo'
   | 'authRepo'
 > = isApiMode ? apiRepos : mockRepos;
@@ -36,7 +35,6 @@ export const {
   recurringRepo,
   netWorthRepo,
   profileRepo,
-  notificationsRepo,
   aiRepo,
   authRepo,
 } = impl;

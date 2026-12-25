@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fastapi_app.core.money import format_inr
+from fastapi_app.core.periods import local_today
 from fastapi_app.models.account import Account
 from fastapi_app.models.goal import Goal, GoalContribution
 from fastapi_app.schemas.goal import (
@@ -33,7 +34,7 @@ def _round_half_up(value: Decimal) -> int:
 
 def calculate_goal_progress(goal: Goal, as_of_date: date | None = None) -> GoalProgressResponse:
     """Computes progress metrics according to DHAN specification §6 (mirrors utils/goals.ts)."""
-    today = as_of_date or date.today()
+    today = as_of_date or local_today()
     saved = goal.current_amount
     left = max(ZERO, goal.target_amount - saved)
 
@@ -195,7 +196,7 @@ class GoalService:
                     user_id=user_id,
                     account_id=goal_in.account_id,
                     amount=goal_in.initial_amount,
-                    date=date.today(),
+                    date=local_today(),
                     notes="Initial deposit upon goal creation",
                 )
             )
@@ -302,7 +303,7 @@ class GoalService:
                 user_id=user_id,
                 account_id=contrib_in.account_id,
                 amount=contrib_in.amount,
-                date=contrib_in.date or date.today(),
+                date=contrib_in.date or local_today(),
                 notes=contrib_in.notes,
             )
         )

@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 
 import {
   Banner,
+  Button,
   ChipGroup,
   EmptyState,
   Icon,
@@ -18,11 +19,15 @@ import {
 } from '@/components';
 import { useAddRecentSearch, useRecentSearches } from '@/data/queries';
 import { useMoneyData, useToday } from '@/features/shared/hooks';
+import { LoadError } from '@/features/shared/LoadError';
 import { fonts, iconSize, radius, size, space, textVariants, useColors } from '@/theme';
 import { dayLabel } from '@/utils/dates';
 import { describeTransaction, transactionTitle } from '@/utils/describe';
 import { inr, percent, plural } from '@/utils/format';
-import { categoryTotals, sortNewestFirst } from '@/utils/summary';
+import { categoryTotals, merchantTotal, sortNewestFirst, totalsOf } from '@/utils/summary';
+
+/** How many results are listed at a time: a word like "food" can match years of entries. */
+const PAGE = 50;
 
 export function SearchScreen() {
   const c = useColors();
@@ -32,30 +37,39 @@ export function SearchScreen() {
   const recent = useRecentSearches().data ?? [];
   const remember = useAddRecentSearch();
   const [q, setQ] = useState('');
+  const [shown, setShown] = useState(PAGE);
+  const term = q.trim();
+
+  const search = (text: string) => {
+    setQ(text);
+    setShown(PAGE);
+  };
 
   const results = useMemo(() => {
-    const term = q.trim().toLowerCase();
-    if (!term) return [];
+    const wanted = term.toLowerCase();
+    if (!wanted) return [];
     return sortNewestFirst(
       money.transactions.filter((t) => {
         const cat = money.categories.find((x) => x.id === t.categoryId)?.name ?? '';
         const acct = money.accounts.find((x) => x.id === t.accountId)?.name ?? '';
         const title = transactionTitle(t, money.allAccounts);
-        return [title, t.note ?? '', t.detail ?? '', cat, acct].some((s) => s.toLowerCase().includes(term));
+        return [title, t.note ?? '', t.detail ?? '', cat, acct].some((s) => s.toLowerCase().includes(wanted));
       }),
     );
-  }, [q, money.transactions, money.categories, money.accounts, money.allAccounts]);
+  }, [term, money.transactions, money.categories, money.accounts, money.allAccounts]);
 
-  const total = results.reduce((s, t) => s + (t.type === 'expense' ? t.amount : 0), 0);
+  const total = totalsOf(results).spent;
+  /** Only when every result is one merchant: its part of this month's spending in its category. */
   const insight = useMemo(() => {
     const first = results[0];
     if (!first || first.type !== 'expense' || !first.categoryId) return null;
     const same = results.every((t) => t.title === first.title && t.categoryId === first.categoryId);
-    const catTotal = categoryTotals(money.transactions, month)[first.categoryId] ?? 0;
-    if (!same || catTotal === 0) return null;
     const cat = money.categories.find((x) => x.id === first.categoryId);
-    return `${first.title} is ${percent(total, catTotal)}% of your ${cat?.short.toLowerCase() ?? ''} spending this month.`;
-  }, [results, total, money.transactions, money.categories, month]);
+    const inCategory = categoryTotals(money.transactions, month)[first.categoryId] ?? 0;
+    const here = merchantTotal(results, month, first.title);
+    if (!same || !cat || here === 0 || inCategory === 0) return null;
+    return `${first.title} is ${percent(here, inCategory)}% of your ${cat.short.toLowerCase()} spending this month.`;
+  }, [results, money.transactions, money.categories, month]);
 
   return (
     <Screen top="tab" gap={space[20]} keyboard>
@@ -65,8 +79,8 @@ export function SearchScreen() {
           <TextInput
             accessibilityLabel="Search transactions"
             value={q}
-            onChangeText={setQ}
-            onSubmitEditing={() => remember.mutate(q)}
+            onChangeText={search}
+            onSubmitEditing={() => term && remember.mutate(term)}
             placeholder="Search merchants, notes, categories"
             placeholderTextColor={c.faint}
             returnKeyType="search"
@@ -76,7 +90,7 @@ export function SearchScreen() {
             style={[styles.input, { color: c.ink }]}
           />
           {q ? (
-            <Touchable accessibilityLabel="Clear search" onPress={() => setQ('')} style={styles.clear}>
+            <Touchable accessibilityLabel="Clear search" onPress={() => search('')} style={styles.clear}>
               <View style={[styles.clearDot, { backgroundColor: c.soft }]}>
                 <Icon name="close" size={iconSize.xs} color="muted" strokeWidth={2.4} />
               </View>
@@ -86,19 +100,27 @@ export function SearchScreen() {
         <TextButton label="Cancel" onPress={() => router.back()} />
       </View>
 
-      {!q ? (
-        <View style={styles.gap10}>
-          <SectionLabel>Recent</SectionLabel>
-          <ChipGroup
-            options={recent.map((r) => ({ value: r, label: r }))}
-            selected={[]}
-            onChange={([v]) => v && setQ(v)}
-          />
-        </View>
+      {!term ? (
+        recent.length > 0 ? (
+          <View style={styles.gap10}>
+            <SectionLabel>Recent</SectionLabel>
+            <ChipGroup
+              options={recent.map((r) => ({ value: r, label: r }))}
+              selected={[]}
+              onChange={([v]) => v && search(v)}
+            />
+          </View>
+        ) : null
+      ) : money.error ? (
+        <LoadError what="your transactions" onRetry={() => void money.refetch()} />
+      ) : money.loading ? (
+        <Text variant="small" color="muted">
+          Loading your transactions…
+        </Text>
       ) : results.length === 0 ? (
         <EmptyState
           icon="search"
-          title={`No results for “${q.trim()}”`}
+          title={`No results for “${term}”`}
           body="Try a merchant name, a category like Food, or an account."
         />
       ) : (
@@ -107,12 +129,12 @@ export function SearchScreen() {
             <SectionHeader title={plural(results.length, 'result', 'results')} />
             {total > 0 ? (
               <Text variant="small" color="muted" tabular>
-                {`${inr(total)} total`}
+                {`${inr(total)} spent`}
               </Text>
             ) : null}
           </View>
           <ListCard>
-            {results.map((t) => {
+            {results.slice(0, shown).map((t) => {
               const v = describeTransaction(t, money.categories, money.allAccounts, { today });
               const acct = money.allAccounts.find((a) => a.id === t.accountId)?.name;
               return (
@@ -120,13 +142,21 @@ export function SearchScreen() {
                   key={t.id}
                   view={{ ...v, subtitle: [dayLabel(t.date, today), acct].filter(Boolean).join(' · ') }}
                   onPress={() => {
-                    remember.mutate(q);
+                    remember.mutate(term);
                     router.push(`/transactions/${t.id}`);
                   }}
                 />
               );
             })}
           </ListCard>
+          {results.length > shown ? (
+            <Button
+              label={`Show ${Math.min(PAGE, results.length - shown)} more`}
+              kind="secondary"
+              size="sm"
+              onPress={() => setShown(shown + PAGE)}
+            />
+          ) : null}
           {insight ? <Banner icon="sparkle">{insight}</Banner> : null}
         </>
       )}

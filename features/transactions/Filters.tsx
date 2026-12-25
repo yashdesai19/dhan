@@ -13,7 +13,8 @@ import {
 import { space } from '@/theme';
 import type { TxType } from '@/types/domain';
 import { categoryOptions } from '@/utils/categories';
-import { groupIN, plural } from '@/utils/format';
+import { plural } from '@/utils/format';
+import { rupeeText } from '@/utils/keypad';
 
 const RANGES: DateRange[] = ['This month', 'Last month', '3 months', 'All time'];
 const TYPES: { value: TxType; label: string }[] = [
@@ -33,17 +34,16 @@ function Body({ f, setF }: { f: TxFilters; setF: (u: (x: TxFilters) => TxFilters
   const patch = (p: Partial<TxFilters>) => setF((x) => ({ ...x, ...p }));
 
   const count = useMemo(
-    () => applyFilters(money.transactions, { ...f, quick: 'All' }, today).length,
-    [money.transactions, f, today],
+    () => applyFilters(money.transactions, { ...f, quick: stored.quick }, today).length,
+    [money.transactions, f, stored.quick, today],
   );
   // The ones this book's entries have, so every chip finds something
   const cats = useMemo(() => {
     const used = new Set(money.transactions.map((t) => t.categoryId));
     return money.categories.filter((c) => used.has(c.id));
   }, [money.transactions, money.categories]);
-  const accts = money.accounts.filter((a) => !a.archived);
-  const money$ = (v: string) =>
-    v.replace(/[^\d]/g, '') ? `₹${groupIN(Number(v.replace(/[^\d]/g, '')))}` : '';
+  // An archived account is only offered while it is the one being looked at ("See all" on its page)
+  const accts = money.accounts.filter((a) => !a.archived || f.accountIds.includes(a.id));
 
   return (
     <>
@@ -94,8 +94,8 @@ function Body({ f, setF }: { f: TxFilters; setF: (u: (x: TxFilters) => TxFilters
             <TextField
               label="Min"
               value={f.min}
-              onChangeText={(v) => patch({ min: money$(v) })}
-              keyboardType="number-pad"
+              onChangeText={(v) => patch({ min: rupeeText(v) })}
+              keyboardType="decimal-pad"
               placeholder="₹0"
             />
           </View>
@@ -103,8 +103,8 @@ function Body({ f, setF }: { f: TxFilters; setF: (u: (x: TxFilters) => TxFilters
             <TextField
               label="Max"
               value={f.max}
-              onChangeText={(v) => patch({ max: money$(v) })}
-              keyboardType="number-pad"
+              onChangeText={(v) => patch({ max: rupeeText(v) })}
+              keyboardType="decimal-pad"
               placeholder="Any"
             />
           </View>

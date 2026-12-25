@@ -9,13 +9,13 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
 from jwt.exceptions import ExpiredSignatureError, PyJWTError
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fastapi_app.core.config import settings
 from fastapi_app.core.default_categories import ORDER_STEP, PERSONAL_CATEGORIES
-from fastapi_app.core.mailer import send_password_reset
+from fastapi_app.core.mailer import MailError, mail_available, send_password_reset
 from fastapi_app.core.rate_limit import LOGIN_FAILURES_PER_EMAIL
 from fastapi_app.core.security import (
     burn_password_check,
@@ -34,6 +34,12 @@ from fastapi_app.repositories.user import UserRepository
 from fastapi_app.schemas.auth import UserRegisterRequest
 
 security_log = logging.getLogger("fastapi_app.security")
+logger = logging.getLogger("fastapi_app.auth")
+
+# Easy to type from an email: no 0/O or 1/I/L to mix up. 12 of these 31 characters are far too
+# many to guess, even for someone holding the stored digest, before the code expires.
+RESET_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+RESET_CODE_LENGTH = 12
 
 
 def _account_ref(email: str) -> str:
@@ -269,23 +275,38 @@ class AuthService:
         return user
 
     async def request_password_reset(self, email: str) -> None:
-        """Issues a reset code if the account exists. The caller always gets the same answer,
-        so this can't be used to find out which emails are registered."""
+        """Emails a reset code if the account exists. The caller gets the same answer if it
+        doesn't, so this can't be used to find out which emails are registered."""
+        if not mail_available():
+            logger.error("Password reset asked for, but BREVO_API_KEY and MAIL_FROM are not set")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="We can't send reset codes right now. Please try again later.",
+            )
         user = await self.user_repo.get_by_email(email)
         if user is None or not user.is_active():
             return
-        raw = secrets.token_urlsafe(24)
+        code = "".join(secrets.choice(RESET_CODE_ALPHABET) for _ in range(RESET_CODE_LENGTH))
         self.session.add(
             PasswordResetToken(
                 user_id=user.id,
-                token_hash=hash_token(raw),
+                token_hash=hash_token(code),
                 expires_at=datetime.now(UTC)
                 + timedelta(minutes=settings.PASSWORD_RESET_TTL_MINUTES),
             )
         )
         await self.session.commit()
-        # SMTP blocks: run it off the event loop
-        await asyncio.to_thread(send_password_reset, user.email, raw)
+        try:
+            # Sending blocks: run it off the event loop
+            await asyncio.to_thread(send_password_reset, user.email, code)
+        except MailError as exc:
+            # Better than having them wait for an email that isn't coming. While sending is down
+            # this does tell that the account exists, which signing up with the email tells anyway.
+            logger.error("Password reset email not sent: %s", exc)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="We couldn't send the code. Please try again in a few minutes.",
+            ) from None
 
     async def reset_password(self, raw_token: str, new_password: str) -> None:
         """Sets a new password with a valid code, then ends every existing session."""
@@ -310,8 +331,16 @@ class AuthService:
             )
         user.password_hash = hash_password(new_password)
         record.used_at = now
+        # Any other code sent to them stops working too
+        await self.session.execute(
+            update(PasswordResetToken)
+            .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None))
+            .values(used_at=now)
+        )
         await self.user_repo.revoke_all_user_tokens(user.id)
         await self.session.commit()
+        # Wrong passwords from before no longer count: they can log in straight away
+        LOGIN_FAILURES_PER_EMAIL.forget(user.email)
         security_log.warning("Password reset completed for user %s", user.id)
 
     async def logout_user(
@@ -357,7 +386,10 @@ class AuthService:
               AND NOT EXISTS (SELECT 1 FROM dhan_group_members m
                               WHERE m.group_id = g.id AND m.user_id <> :uid)
         """)
-        await run("""UPDATE dhan_transactions SET split_expense_id = NULL WHERE split_expense_id IN
+        # What somebody who has left such a group paid for it stays in their ledger as an expense
+        await run("""UPDATE dhan_transactions
+                     SET split_expense_id = NULL, transaction_type = 'expense'
+                     WHERE split_expense_id IN
                      (SELECT id FROM dhan_splits WHERE group_id IN (SELECT id FROM _solo_groups))""")
         await run("DELETE FROM dhan_settlements WHERE group_id IN (SELECT id FROM _solo_groups)")
         await run("DELETE FROM dhan_splits WHERE group_id IN (SELECT id FROM _solo_groups)")
@@ -397,7 +429,7 @@ class AuthService:
         ):
             await run(f"DELETE FROM {table} WHERE user_id = :uid")  # noqa: S608
 
-        shared = (
+        shared: bool = (
             await self.session.execute(
                 text("""
                     SELECT EXISTS (SELECT 1 FROM dhan_splits WHERE paid_by_id = :uid)

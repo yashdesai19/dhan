@@ -1,7 +1,7 @@
-// Log in (+ error state), Sign up, Forgot password, Reset link sent, Create first account.
+// Log in (+ error state), Sign up, Forgot password, Reset code sent, Create first account.
 // Mock/local only: no auth service is called (spec §0).
-import { useEffect, useState } from 'react';
-import { Linking, Platform, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Linking, Platform, StyleSheet, View, type TextInput } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import {
@@ -11,7 +11,6 @@ import {
   Button,
   CheckboxBox,
   EmptyState,
-  Icon,
   Logo,
   Screen,
   StickyFooter,
@@ -30,24 +29,18 @@ const PAUSE_MINUTES = isApiMode ? 15 : 5;
 import { useAccounts, useRequestReset, useSignIn, useSignUp, useUpsertAccount } from '@/data/queries';
 import { useSessionStore } from '@/store/session';
 import { useToastStore } from '@/store/ui';
-import { iconSize, layout, space, useColors } from '@/theme';
+import { layout, space, useColors } from '@/theme';
 import type { AccountType } from '@/types/domain';
-import { groupIN } from '@/utils/format';
+import { rupeeText, rupeeValue } from '@/utils/keypad';
 import { AccountTypeGrid } from '@/features/accounts/AccountTypeGrid';
+import { TYPE_SUBTITLE } from '@/features/accounts/describe';
+import { LEGAL_URL } from '@/data/api/config';
+import { EmailField, PasswordField } from './fields';
+
+/** Room for Forgot password and the button, so they aren't behind the keyboard while typing. */
+const BUTTON_BELOW = 150;
 
 const WORDS = ['No', 'One', 'Two', 'Three'];
-
-function PasswordEye({ visible, onToggle }: { visible: boolean; onToggle: () => void }) {
-  return (
-    <Touchable
-      accessibilityLabel={visible ? 'Hide password' : 'Show password'}
-      onPress={onToggle}
-      style={styles.eye}
-    >
-      <Icon name="eye" size={iconSize.xl} color="muted" />
-    </Touchable>
-  );
-}
 
 function Divider() {
   const c = useColors();
@@ -70,12 +63,25 @@ export function LoginScreen() {
   const startSession = useSessionStore((s) => s.signIn);
   const [email, setEmail] = useState(demo('yash@example.com', ''));
   const [password, setPassword] = useState(demo(MOCK_PASSWORD, ''));
-  const [show, setShow] = useState(false);
   const [attemptsLeft, setAttemptsLeft] = useState<number | null>(null);
   const [emailError, setEmailError] = useState<string | null>(null);
+  const [pwError, setPwError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const passwordBox = useRef<TextInput>(null);
+
+  // What was wrong is being put right: the message must not stay on what is typed now
+  const typing = () => {
+    setEmailError(null);
+    setPwError(null);
+    setFailure(null);
+  };
 
   const submit = () => {
-    setEmailError(null);
+    // The keyboard's Go can be pressed again meanwhile, and each try counts towards the pause
+    if (signIn.isPending) return;
+    typing();
+    if (!email.trim()) return setEmailError('Enter your email.');
+    if (!password) return setPwError('Enter your password.');
     signIn.mutate(
       { email, password },
       {
@@ -86,16 +92,27 @@ export function LoginScreen() {
         },
         onError: (e) => {
           const n = Number(e.message);
-          if (Number.isFinite(n)) setAttemptsLeft(n);
-          else setEmailError(e.message);
+          if (!Number.isFinite(n)) return setFailure(e.message);
+          setAttemptsLeft(n);
+          setPwError(
+            password === password.trim()
+              ? 'That password doesn’t match. Try again or reset it.'
+              : 'That password doesn’t match. It starts or ends with a space: is that right?',
+          );
         },
       },
     );
   };
 
-  const pwError = attemptsLeft !== null ? 'That password doesn’t match. Try again or reset it.' : null;
   return (
-    <Screen top="stack" gutter={layout.gutterAuth} gap={space[16]} keyboard contentStyle={authCentered}>
+    <Screen
+      top="stack"
+      gutter={layout.gutterAuth}
+      gap={space[16]}
+      keyboard
+      revealBelow={BUTTON_BELOW}
+      contentStyle={authCentered}
+    >
       <View style={styles.heroTop}>
         <Logo size={48} radius={14} />
         <Text variant="displayXl" accessibilityRole="header">
@@ -112,32 +129,35 @@ export function LoginScreen() {
             : `Sign-in is paused for ${PAUSE_MINUTES} minutes. Reset your password to get back in now.`}
         </Banner>
       ) : null}
-      <TextField
-        label="Email"
+      <EmailField
         value={email}
-        onChangeText={setEmail}
-        keyboardType="email-address"
-        autoCapitalize="none"
-        autoComplete="email"
-        textContentType="emailAddress"
+        onChangeText={(v) => {
+          setEmail(v);
+          typing();
+        }}
         error={emailError}
+        next={passwordBox}
       />
-      <TextField
-        label="Password"
+      <PasswordField
+        ref={passwordBox}
         value={password}
-        onChangeText={setPassword}
-        secureTextEntry={!show}
-        autoCapitalize="none"
-        autoComplete="password"
-        textContentType="password"
+        onChangeText={(v) => {
+          setPassword(v);
+          typing();
+        }}
         error={pwError}
         returnKeyType="go"
         onSubmitEditing={submit}
-        trailing={<PasswordEye visible={show} onToggle={() => setShow(!show)} />}
       />
       <View style={styles.forgot}>
         <TextButton label="Forgot password?" size="sm" onPress={() => router.push('/forgot-password')} />
       </View>
+      {/* Under the boxes, so they stay put when it goes */}
+      {failure ? (
+        <Banner icon="alert" tone="error">
+          {failure}
+        </Banner>
+      ) : null}
       <Button label="Log in" onPress={submit} loading={signIn.isPending} />
       <Divider />
       <Button
@@ -174,6 +194,9 @@ export function LoginScreen() {
   );
 }
 
+const openLegal = (page: 'terms' | 'privacy') =>
+  void Linking.openURL(`${LEGAL_URL}/${page}.html`).catch(() => undefined);
+
 function strength(pw: string): number {
   return [pw.length >= 8, /\d/.test(pw), /[^A-Za-z0-9]/.test(pw), /[A-Z]/.test(pw)].filter(Boolean).length;
 }
@@ -185,7 +208,8 @@ export function SignUpScreen() {
   const [name, setName] = useState(demo('Yash Desai', ''));
   const [email, setEmail] = useState(demo('yash@example.com', ''));
   const [password, setPassword] = useState(demo('dhan-2026-secure', ''));
-  const [show, setShow] = useState(false);
+  const emailBox = useRef<TextInput>(null);
+  const passwordBox = useRef<TextInput>(null);
   // Consent is the user's to give: the box starts unticked
   const [agree, setAgree] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -229,24 +253,17 @@ export function SignUpScreen() {
         autoComplete="name"
         textContentType="name"
         autoCapitalize="words"
+        maxLength={100}
+        next={emailBox}
       />
-      <TextField
-        label="Email"
-        value={email}
-        onChangeText={setEmail}
-        keyboardType="email-address"
-        autoCapitalize="none"
-        autoComplete="email"
-      />
+      <EmailField ref={emailBox} value={email} onChangeText={setEmail} next={passwordBox} />
       <View style={styles.gap8}>
-        <TextField
-          label="Password"
+        <PasswordField
+          ref={passwordBox}
           value={password}
           onChangeText={setPassword}
-          secureTextEntry={!show}
           autoComplete="new-password"
           textContentType="newPassword"
-          trailing={<PasswordEye visible={show} onToggle={() => setShow(!show)} />}
         />
         <View style={styles.meter} accessible accessibilityLabel={label}>
           {[0, 1, 2, 3].map((i) => (
@@ -277,11 +294,11 @@ export function SignUpScreen() {
         <CheckboxBox checked={agree} size={22} radius={6} />
         <Text variant="small" color="muted" style={styles.flex}>
           I agree to the{' '}
-          <Text variant="small" color="primary">
+          <Text variant="small" color="primary" onPress={() => openLegal('terms')}>
             Terms
           </Text>{' '}
           and{' '}
-          <Text variant="small" color="primary">
+          <Text variant="small" color="primary" onPress={() => openLegal('privacy')}>
             Privacy Policy
           </Text>
           .
@@ -306,8 +323,16 @@ export function SignUpScreen() {
 export function ForgotPasswordScreen() {
   const router = useRouter();
   const reset = useRequestReset();
-  const [email, setEmail] = useState('yash@example.com');
+  const [email, setEmail] = useState(demo('yash@example.com', ''));
   const [error, setError] = useState<string | null>(null);
+  const send = () => {
+    if (reset.isPending) return;
+    setError(null);
+    reset.mutate(email.trim(), {
+      onSuccess: (sent) => router.push({ pathname: '/forgot-password-sent', params: { email: sent.email } }),
+      onError: (e) => setError(e.message),
+    });
+  };
   return (
     <Screen top="stack" gutter={layout.gutterAuth} gap={space[24]} keyboard contentStyle={authCentered}>
       <TopBar />
@@ -316,35 +341,29 @@ export function ForgotPasswordScreen() {
           Reset your password
         </Text>
         <Text variant="bodyLg" color="muted">
-          Enter the email you signed up with. We’ll send a link to set a new password.
+          Enter the email you signed up with. We’ll send a code to set a new password.
         </Text>
       </View>
-      <TextField
-        label="Email"
+      <EmailField
         value={email}
-        onChangeText={setEmail}
-        keyboardType="email-address"
-        autoCapitalize="none"
+        onChangeText={(v) => {
+          setEmail(v);
+          setError(null);
+        }}
         autoFocus
         error={error}
+        returnKeyType="send"
+        onSubmitEditing={send}
       />
-      <Button
-        label="Send reset link"
-        loading={reset.isPending}
-        onPress={() =>
-          reset.mutate(email, {
-            onSuccess: () => router.push({ pathname: '/forgot-password-sent', params: { email } }),
-            onError: (e) => setError(e.message),
-          })
-        }
-      />
+      <Button label="Send reset code" loading={reset.isPending} onPress={send} />
     </Screen>
   );
 }
 
 export function ForgotSentScreen() {
   const router = useRouter();
-  const { email = 'yash@example.com' } = useLocalSearchParams<{ email: string }>();
+  const { email = demo('yash@example.com', '') } = useLocalSearchParams<{ email: string }>();
+  const showToast = useToastStore((s) => s.show);
   const resend = useRequestReset();
   const [secs, setSecs] = useState(42);
   useEffect(() => {
@@ -359,11 +378,7 @@ export function ForgotSentScreen() {
         <EmptyState
           icon="mail"
           title="Check your inbox"
-          body={
-            isApiMode
-              ? `If ${email} has a DHAN account, we sent it a reset code. It expires in 30 minutes.`
-              : `We sent a reset link to ${email}. It expires in 30 minutes.`
-          }
+          body={`If ${email} has a DHAN account, we sent it a reset code. It works for 30 minutes. Can’t find it? Check your spam folder too.`}
         />
       </View>
       <View style={styles.gap10}>
@@ -371,9 +386,7 @@ export function ForgotSentScreen() {
           label="Open email app"
           onPress={() => void Linking.openURL('mailto:').catch(() => undefined)}
         />
-        {isApiMode ? (
-          <Button label="I have a code" kind="secondary" onPress={() => router.push('/reset-password')} />
-        ) : null}
+        <Button label="I have a code" kind="secondary" onPress={() => router.push('/reset-password')} />
         <Button label="Back to log in" kind="secondary" onPress={() => router.replace('/login')} />
         <View style={styles.center}>
           {secs > 0 ? (
@@ -382,11 +395,15 @@ export function ForgotSentScreen() {
             </Text>
           ) : (
             <TextButton
-              label="Resend link"
+              label="Resend code"
               size="sm"
               onPress={() => {
                 setSecs(42);
-                resend.mutate(email);
+                resend.mutate(email, {
+                  onSuccess: () =>
+                    showToast({ message: 'Asked for a new code. Check your inbox.', placement: 'bottom' }),
+                  onError: (e) => showToast({ message: e.message, placement: 'bottom' }),
+                });
               }}
             />
           )}
@@ -403,24 +420,27 @@ export function CreateFirstAccountScreen() {
   const startSession = useSessionStore((s) => s.signIn);
   const [type, setType] = useState<AccountType>('bank');
   const [name, setName] = useState(demo('HDFC Bank', ''));
-  const [balance, setBalance] = useState(demo('₹86,450', '₹0'));
+  const [balance, setBalance] = useState(demo('₹86,450', ''));
   const [error, setError] = useState<string | null>(null);
+  const isCard = type === 'credit';
 
   const enter = () => {
     startSession();
     router.replace('/(tabs)');
   };
   const submit = () => {
-    const value = Number(balance.replace(/[^\d-]/g, ''));
+    setError(null);
+    // A card's balance is what you owe, below zero
+    const value = rupeeValue(balance) * (isCard ? -1 : 1) || 0;
     if (!name.trim()) return setError('Give the account a name.');
     const existing = accounts.find((a) => a.name.toLowerCase() === name.trim().toLowerCase());
     upsert.mutate(
       existing
-        ? { ...existing, type, balance: value }
+        ? { ...existing, type, subtitle: TYPE_SUBTITLE[type], balance: value }
         : {
             name,
             type,
-            subtitle: type === 'cash' ? 'In hand' : 'Savings',
+            subtitle: TYPE_SUBTITLE[type],
             balance: value,
             includeInTotal: true,
           },
@@ -456,11 +476,18 @@ export function CreateFirstAccountScreen() {
       <AccountTypeGrid value={type} onChange={setType} />
       <TextField label="Account name" value={name} onChangeText={setName} error={error} />
       <TextField
-        label="Current balance"
+        label={isCard ? 'Amount you owe' : 'Current balance'}
         value={balance}
-        onChangeText={(v) => setBalance(`₹${groupIN(Number(v.replace(/[^\d]/g, '') || '0'))}`)}
-        keyboardType="number-pad"
-        hint="Check your bank app for today’s balance."
+        onChangeText={(v) => setBalance(rupeeText(v))}
+        keyboardType="decimal-pad"
+        placeholder="₹0"
+        hint={
+          type === 'cash'
+            ? 'Roughly what you have in hand.'
+            : isCard
+              ? 'Check your card app for what is due today.'
+              : 'Check your bank app for today’s balance.'
+        }
       />
     </Screen>
   );
@@ -471,7 +498,6 @@ const authCentered = Platform.OS === 'web' ? { justifyContent: 'center' as const
 
 const styles = StyleSheet.create({
   heroTop: { gap: space[10], paddingTop: space[8] },
-  eye: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: -space[10] },
   forgot: { alignItems: 'flex-end', marginTop: -space[10] },
   or: { flexDirection: 'row', alignItems: 'center', gap: space[12] },
   orLine: { flex: 1, height: 1 },

@@ -26,17 +26,18 @@ export function incomingInMonth(items: readonly Recurring[], month: MonthKey) {
   return { total: list.reduce((s, r) => s + r.amount, 0), items: list };
 }
 
-/** Bills and EMIs (not subscriptions) split into the next 7 days and the rest of the month. */
+/** What goes out in the next 7 days, today and the start of a new month included, and then the rest of `month`. */
 export function upcomingSplit(items: readonly Recurring[], today: string, month: MonthKey) {
   const horizon = addDays(today, 7);
-  const bills = items
-    .filter((r) => r.kind !== 'income' && monthOf(r.nextDate) === month)
-    .sort((a, b) => a.nextDate.localeCompare(b.nextDate));
-  const soon = bills.filter((r) => r.nextDate > today && r.nextDate <= horizon);
+  const bills = items.filter((r) => r.kind !== 'income').sort((a, b) => a.nextDate.localeCompare(b.nextDate));
+  const soon = bills.filter((r) => r.nextDate <= horizon);
   // Bills and EMIs are listed individually; subscriptions of ₹1,000 or more are too, the rest
   // roll up into the Subscriptions row (canvas: ChatGPT Plus is listed, Netflix and others are not).
   const later = bills.filter(
-    (r) => r.nextDate > horizon && (r.kind !== 'subscription' || r.amount >= LIST_SUBSCRIPTION_FROM),
+    (r) =>
+      r.nextDate > horizon &&
+      monthOf(r.nextDate) === month &&
+      (r.kind !== 'subscription' || r.amount >= LIST_SUBSCRIPTION_FROM),
   );
   return { soon, soonTotal: soon.reduce((s, r) => s + r.amount, 0), later };
 }

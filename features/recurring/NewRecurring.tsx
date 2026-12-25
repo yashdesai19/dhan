@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import {
   Banner,
@@ -19,7 +19,7 @@ import { useToastStore } from '@/store/ui';
 import { space } from '@/theme';
 import type { RecurringKind } from '@/types/domain';
 import { dayMonth } from '@/utils/dates';
-import { groupIN } from '@/utils/format';
+import { rupeeText, rupeeValue } from '@/utils/keypad';
 
 const KINDS: { value: RecurringKind; label: string }[] = [
   { value: 'bill', label: 'Bill' },
@@ -36,7 +36,10 @@ export function NewRecurringScreen() {
   const show = useToastStore((s) => s.show);
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
-  const [kind, setKind] = useState<RecurringKind>('bill');
+  const params = useLocalSearchParams<{ kind?: RecurringKind }>();
+  const [kind, setKind] = useState<RecurringKind>(
+    KINDS.some((k) => k.value === params.kind) ? params.kind! : 'bill',
+  );
   const [chosenAccount, setAccount] = useState('');
   const [day, setDay] = useState(String(Number(today.slice(8, 10))));
   const [error, setError] = useState<string | null>(null);
@@ -44,7 +47,7 @@ export function NewRecurringScreen() {
   const accountId = accounts.some((a) => a.id === chosenAccount) ? chosenAccount : (accounts[0]?.id ?? '');
   const dayNum = Number(day);
   const validDay = Number.isInteger(dayNum) && dayNum >= 1 && dayNum <= 31;
-  const rupees = Number(amount.replace(/[^\d]/g, '') || '0');
+  const rupees = rupeeValue(amount);
   const nextDate = validDay ? nextDueDate(dayNum, today) : today;
 
   const save = () => {
@@ -54,7 +57,7 @@ export function NewRecurringScreen() {
       return;
     }
     create.mutate(
-      { name, kind, amount: rupees, accountId, nextDate },
+      { name, kind, amount: rupees, accountId, nextDate, day: dayNum },
       {
         onSuccess: () => {
           router.back();
@@ -90,15 +93,14 @@ export function NewRecurringScreen() {
         label="Name"
         value={name}
         onChangeText={setName}
+        maxLength={150}
         placeholder={kind === 'income' ? 'Salary' : 'Electricity bill'}
       />
       <TextField
         label="Amount each month"
         value={amount}
-        onChangeText={(v) =>
-          setAmount(v.replace(/[^\d]/g, '') ? `₹${groupIN(Number(v.replace(/[^\d]/g, '')))}` : '')
-        }
-        keyboardType="number-pad"
+        onChangeText={(v) => setAmount(rupeeText(v))}
+        keyboardType="decimal-pad"
         placeholder="₹0"
       />
       <TextField

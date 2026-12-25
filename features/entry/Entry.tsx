@@ -24,6 +24,7 @@ import { CategorySheet } from '@/features/shared/CategorySheet';
 import { DateSheet } from '@/features/shared/DateSheet';
 import { useActiveBook, useToday } from '@/features/shared/hooks';
 import { useReturnTo } from '@/features/shared/nav';
+import { runUndo } from '@/features/shared/undo';
 import { amountValue, pressKey, useEntryDraftStore } from '@/store/drafts';
 import { useHighlightStore, useToastStore } from '@/store/ui';
 import { layout, space, useColors } from '@/theme';
@@ -31,7 +32,7 @@ import type { CategoryKind, ID, Transaction } from '@/types/domain';
 import { ALL_BOOKS_ID, PERSONAL_BOOK_ID } from '@/utils/books';
 import { bookOf, categoriesOf, categoryOptions } from '@/utils/categories';
 import { dateLabel, dayLabel, dayMonth, monthOf } from '@/utils/dates';
-import { formatAmountInput, inr } from '@/utils/format';
+import { formatAmountInput, inrExact } from '@/utils/format';
 import { firstRepeat } from '@/utils/recurring';
 import { EntryHeader, EntryPill, useValidDraftIds } from './EntryParts';
 
@@ -59,7 +60,8 @@ function useEntry(kind: CategoryKind) {
   const addIncome = useAddIncome();
   const [picking, setPicking] = useState<Picker | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [repeat, setRepeat] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(!!draft.note);
+  const repeat = !!draft.repeat;
   const addRecurring = useCreateRecurring();
 
   const account = accounts.find((a) => a.id === draft.accountId && !a.archived);
@@ -83,14 +85,14 @@ function useEntry(kind: CategoryKind) {
     highlight(t.id);
     returnTo('/(tabs)');
     show({
-      message: `${kind === 'expense' ? 'Expense saved' : 'Income added'} · ${t.title} ${inr(t.amount)}${elsewhere}${when}${repeats}`,
+      message: `${kind === 'expense' ? 'Expense saved' : 'Income added'} · ${t.title} ${inrExact(t.amount)}${elsewhere}${when}${repeats}`,
       actionLabel: 'Undo',
-      onAction: () => {
-        void undo.createdTransaction(qc, t.id, recurring?.id).then(() => {
+      onAction: () =>
+        runUndo(async () => {
+          await undo.createdTransaction(qc, t.id, recurring?.id);
           restore(snapshot);
           router.push(kind === 'expense' ? '/add/expense' : '/add/income');
-        });
-      },
+        }),
     });
   };
 
@@ -98,7 +100,7 @@ function useEntry(kind: CategoryKind) {
     setError(null);
     if (!loading && !account) {
       setError(
-        accountsQuery.error
+        accountsQuery.isLoadingError
           ? 'Couldn’t load your accounts. Check your connection and try again.'
           : `Add an account to ${active.hasBusiness ? (book?.name ?? 'this book') : 'DHAN'} first.`,
       );
@@ -147,6 +149,23 @@ function useEntry(kind: CategoryKind) {
     );
   };
 
+  /** Closing the note removes it: one that can't be seen must not be saved. */
+  const toggleNote = () => {
+    if (noteOpen) patch({ note: '' });
+    setNoteOpen(!noteOpen);
+  };
+
+  /** Carries what was entered over to Split, so it isn't left behind to be saved a second time. */
+  const split = () => {
+    const params = {
+      ...(value > 0 ? { amount: draft.amount } : null),
+      ...(draft.note.trim() ? { title: draft.note.trim().slice(0, 150) } : null),
+      ...(account ? { accountId: account.id } : null),
+    };
+    router.replace({ pathname: '/add/split', params });
+    reset();
+  };
+
   const closed = () => setPicking(null);
   const sheet =
     picking === 'date' ? (
@@ -191,13 +210,19 @@ function useEntry(kind: CategoryKind) {
       (isApiMode && loading && !account),
     error,
     repeat,
-    setRepeat,
+    toggleRepeat: () => patch({ repeat: !repeat }),
+    noteOpen,
+    toggleNote,
+    split,
     setPicking,
     sheet,
   };
 }
 
 type Entry = ReturnType<typeof useEntry>;
+
+const saveLabel = (verb: string, e: Entry) =>
+  [`${verb} ₹${formatAmountInput(e.draft.amount)}`, e.category?.short].filter(Boolean).join(' · ');
 
 /** Fills the screen. It only scrolls on a phone too short for all of it, or with very large text. */
 function Frame({ sheet, children }: { sheet: ReactNode; children: ReactNode }) {
@@ -286,7 +311,6 @@ function ErrorBanner({ children }: { children: string | null }) {
 
 export function AddExpenseScreen() {
   const e = useEntry('expense');
-  const [noteOpen, setNoteOpen] = useState(!!e.draft.note);
   const empty = e.value === 0;
   const onKey = (k: KeypadKey) => e.patch({ amount: pressKey(e.draft.amount, k) });
 
@@ -301,9 +325,10 @@ export function AddExpenseScreen() {
         <Pills e={e} />
       </View>
       <Categories e={e} />
-      {noteOpen ? (
+      {e.noteOpen ? (
         <TextField
           label="Note"
+          maxLength={500}
           value={e.draft.note}
           onChangeText={(note) => e.patch({ note })}
           placeholder="What was it for?"
@@ -311,28 +336,14 @@ export function AddExpenseScreen() {
         />
       ) : null}
       <View style={styles.extras}>
-        <TextButton label={noteOpen ? '− Note' : '+ Note'} size="sm" onPress={() => setNoteOpen(!noteOpen)} />
-        <TextButton
-          label="+ Split"
-          size="sm"
-          onPress={() =>
-            router.replace({ pathname: '/add/split', params: { amount: String(Math.round(e.value) || '') } })
-          }
-        />
-        <TextButton
-          label={e.repeat ? '✓ Every month' : '+ Repeat'}
-          size="sm"
-          onPress={() => e.setRepeat(!e.repeat)}
-        />
+        <TextButton label={e.noteOpen ? '− Note' : '+ Note'} size="sm" onPress={e.toggleNote} />
+        <TextButton label="+ Split" size="sm" onPress={e.split} />
+        <TextButton label={e.repeat ? '✓ Every month' : '+ Repeat'} size="sm" onPress={e.toggleRepeat} />
       </View>
       <ErrorBanner>{e.error}</ErrorBanner>
       <Keypad onKey={onKey} />
       <Button
-        label={
-          empty
-            ? 'Enter an amount'
-            : `Save ₹${formatAmountInput(e.draft.amount)} · ${e.category?.short ?? ''}`
-        }
+        label={empty ? 'Enter an amount' : saveLabel('Save', e)}
         disabled={empty}
         loading={e.pending}
         onPress={e.save}
@@ -343,7 +354,6 @@ export function AddExpenseScreen() {
 
 export function AddIncomeScreen() {
   const e = useEntry('income');
-  const [noteOpen, setNoteOpen] = useState(!!e.draft.note);
   const empty = e.value === 0;
   const onKey = (k: KeypadKey) => e.patch({ amount: pressKey(e.draft.amount, k) });
 
@@ -357,20 +367,24 @@ export function AddIncomeScreen() {
           accessibilityLabel={`Amount plus ${formatAmountInput(e.draft.amount)} rupees`}
         />
         <Pills e={e} accountPrefix="To ">
-          <EntryPill label={noteOpen ? '− Note' : '+ Note'} onPress={() => setNoteOpen(!noteOpen)} />
-          <EntryPill label={e.repeat ? '✓ Every month' : '+ Repeat'} onPress={() => e.setRepeat(!e.repeat)} />
+          <EntryPill label={e.noteOpen ? '− Note' : '+ Note'} onPress={e.toggleNote} />
+          <EntryPill label={e.repeat ? '✓ Every month' : '+ Repeat'} onPress={e.toggleRepeat} />
         </Pills>
       </View>
       <Categories e={e} />
-      {noteOpen ? (
-        <TextField label="Note" value={e.draft.note} onChangeText={(note) => e.patch({ note })} autoFocus />
+      {e.noteOpen ? (
+        <TextField
+          label="Note"
+          maxLength={500}
+          value={e.draft.note}
+          onChangeText={(note) => e.patch({ note })}
+          autoFocus
+        />
       ) : null}
       <ErrorBanner>{e.error}</ErrorBanner>
       <Keypad onKey={onKey} />
       <Button
-        label={
-          empty ? 'Enter an amount' : `Add ₹${formatAmountInput(e.draft.amount)} · ${e.category?.short ?? ''}`
-        }
+        label={empty ? 'Enter an amount' : saveLabel('Add', e)}
         disabled={empty}
         loading={e.pending}
         onPress={e.save}

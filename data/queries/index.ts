@@ -12,16 +12,15 @@ import {
   goalsRepo,
   netWorthRepo,
   recurringRepo,
-  notificationsRepo,
   profileRepo,
   readRepo,
   splitsRepo,
   transactionsRepo,
 } from '@/data/repositories';
 import type { CategoryPatch, RecurringPatch } from '@/data/repositories';
-import type { Category, MonthKey, Transaction } from '@/types/domain';
+import type { Category, GroupExpense, MonthKey, Transaction } from '@/types/domain';
 import { qk, type QueryKeyName } from './keys';
-import { refresh, refreshBook, refreshMoney } from './refresh';
+import { refresh, refreshAccounts, refreshBook, refreshMoney, refreshSplits } from './refresh';
 
 export { qk } from './keys';
 
@@ -44,8 +43,11 @@ export function createQueryClient() {
         gcTime: PERSIST_MAX_AGE_MS,
         retry: shouldRetry,
         retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
+        // Offline, a browser would leave requests waiting without a word: let them fail and say so
+        networkMode: 'always',
+        refetchOnReconnect: true,
       },
-      mutations: { retry: 0 },
+      mutations: { retry: 0, networkMode: 'always' },
     },
   });
 }
@@ -73,10 +75,7 @@ export const useGoals = () => useQuery({ queryKey: qk.goals, queryFn: readRepo.g
 export const useRecurring = () => useQuery({ queryKey: qk.recurring, queryFn: readRepo.recurring });
 export const useAssets = () => useQuery({ queryKey: qk.assets, queryFn: readRepo.assets });
 export const useLiabilities = () => useQuery({ queryKey: qk.liabilities, queryFn: readRepo.liabilities });
-export const useNotifications = () =>
-  useQuery({ queryKey: qk.notifications, queryFn: readRepo.notifications });
 export const useAIResponses = () => useQuery({ queryKey: qk.aiResponses, queryFn: readRepo.aiResponses });
-export const useInsights = () => useQuery({ queryKey: qk.insights, queryFn: readRepo.insights });
 export const useDevices = () => useQuery({ queryKey: qk.devices, queryFn: readRepo.devices });
 export const useRecentSearches = () =>
   useQuery({ queryKey: qk.recentSearches, queryFn: readRepo.recentSearches });
@@ -92,8 +91,6 @@ function useInvalidate() {
   const qc = useQueryClient();
   return (...keys: QueryKeyName[]) => refresh(qc, ...keys);
 }
-
-const MONEY: QueryKeyName[] = ['transactions', 'accounts'];
 
 export function useAddExpense() {
   const qc = useQueryClient();
@@ -151,16 +148,16 @@ export function useAddRecentSearch() {
 }
 
 export function useUpsertAccount() {
-  const inv = useInvalidate();
-  return useMutation({ mutationFn: accountsRepo.upsert, onSuccess: () => inv('accounts') });
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: accountsRepo.upsert, onSuccess: () => refreshAccounts(qc) });
 }
 export function useArchiveAccount() {
-  const inv = useInvalidate();
-  return useMutation({ mutationFn: accountsRepo.archive, onSuccess: () => inv('accounts') });
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: accountsRepo.archive, onSuccess: () => refreshAccounts(qc) });
 }
 export function useRestoreAccount() {
-  const inv = useInvalidate();
-  return useMutation({ mutationFn: accountsRepo.restore, onSuccess: () => inv('accounts') });
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: accountsRepo.restore, onSuccess: () => refreshAccounts(qc) });
 }
 
 export function useCreateBook() {
@@ -236,14 +233,24 @@ export function useReplaceBudget(month: MonthKey) {
 }
 
 export function useAddGroupExpense() {
-  const inv = useInvalidate();
-  return useMutation({ mutationFn: splitsRepo.addExpense, onSuccess: () => inv('groupExpenses', ...MONEY) });
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: splitsRepo.addExpense,
+    onSuccess: (e) => refreshSplits(qc, e.date),
+  });
 }
 export function useRemoveGroupExpense() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (e: GroupExpense) => splitsRepo.removeExpense(e.id),
+    onSuccess: (_, e) => refreshSplits(qc, e.date),
+  });
+}
+export function useAddGroupMember() {
   const inv = useInvalidate();
   return useMutation({
-    mutationFn: splitsRepo.removeExpense,
-    onSuccess: () => inv('groupExpenses', ...MONEY),
+    mutationFn: (v: { groupId: string; email: string }) => splitsRepo.addMember(v.groupId, v.email),
+    onSuccess: () => inv('groups', 'people'),
   });
 }
 export function useSettle() {
@@ -311,10 +318,6 @@ export function useConfirmReset() {
 export function useUpdateProfile() {
   const inv = useInvalidate();
   return useMutation({ mutationFn: profileRepo.update, onSuccess: () => inv('user') });
-}
-export function useMarkAllRead() {
-  const inv = useInvalidate();
-  return useMutation({ mutationFn: notificationsRepo.markAllRead, onSuccess: () => inv('notifications') });
 }
 
 // A new session must never show data cached for the previous one: drop the whole cache.

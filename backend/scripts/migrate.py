@@ -16,10 +16,10 @@ from sqlalchemy import inspect, text
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
-from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 
 import fastapi_app.models  # noqa: E402, F401
+from alembic import command  # noqa: E402
 from fastapi_app.db.base import Base  # noqa: E402
 from fastapi_app.db.session import engine  # noqa: E402
 
@@ -50,7 +50,9 @@ async def _bootstrap_if_empty() -> bool:
         await conn.run_sync(Base.metadata.create_all)
         print("[MIGRATE] Applying integrity checks...", flush=True)
         for table, name, condition in _integrity_checks():
-            await conn.execute(text(f"ALTER TABLE {table} ADD CONSTRAINT {name} CHECK ({condition})"))
+            await conn.execute(
+                text(f"ALTER TABLE {table} ADD CONSTRAINT {name} CHECK ({condition})")
+            )
         await conn.execute(text("CREATE UNIQUE INDEX uq_users_email_lower ON users (lower(email))"))
         print("[MIGRATE] Bootstrap completed successfully.", flush=True)
     await engine.dispose()
@@ -71,7 +73,10 @@ def main() -> None:
         print("[MIGRATE] Database migrations completed successfully! \u2705", flush=True)
     except Exception as exc:
         print(f"\n[MIGRATE ERROR] Migration could not complete: {exc}", flush=True)
-        print("[MIGRATE ERROR] Web server will proceed to start so landing page and downloads stay active.\n", flush=True)
+        print(
+            "[MIGRATE ERROR] Web server will proceed to start so landing page and downloads stay active.\n",
+            flush=True,
+        )
 
 
 if __name__ == "__main__":

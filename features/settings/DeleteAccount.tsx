@@ -4,7 +4,8 @@ import { router } from 'expo-router';
 import { ConfirmSheet, Sheet, TextField, useSheet } from '@/components';
 import { useDeleteAccount } from '@/data/queries';
 import { useSessionStore } from '@/store/session';
-import { useAssistantStore, useToastStore } from '@/store/ui';
+import { forgetUser } from '@/store/reset';
+import { useToastStore } from '@/store/ui';
 
 function Body() {
   const { close } = useSheet();
@@ -27,8 +28,8 @@ function Body() {
           router.replace('/login');
           setTimeout(() => {
             signOut();
-            useAssistantStore.getState().reset();
-            show({ message: 'Your account has been deleted' });
+            forgetUser();
+            show({ message: 'Your account has been deleted', placement: 'bottom' });
           }, 0);
         }),
       onError: (e) => setError(e instanceof Error ? e.message : 'Could not delete. Try again.'),

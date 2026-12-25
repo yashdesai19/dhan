@@ -4,6 +4,9 @@ from decimal import ROUND_FLOOR, Decimal
 
 MINUS = "−"
 
+# Money columns are numeric(15, 2): thirteen digits before the point
+MAX_MONEY = Decimal("9999999999999.99")
+
 
 def whole_rupees(amount: Decimal | int) -> int:
     """Nearest whole rupee with halves going up, like the app's Math.round."""

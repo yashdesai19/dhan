@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
+from fastapi_app.core.money import MAX_MONEY
 from fastapi_app.core.periods import assume_local
 
 
@@ -19,7 +20,10 @@ class TransactionBase(BaseModel):
     )
     category_id: uuid.UUID | None = Field(default=None, description="Category ID (optional)")
     amount: Decimal = Field(
-        ..., gt=Decimal("0.00"), description="Transaction amount (strictly positive Decimal)"
+        ...,
+        gt=Decimal("0.00"),
+        le=MAX_MONEY,
+        description="Transaction amount (strictly positive Decimal)",
     )
     type: str = Field(..., description="Transaction type: expense, income, transfer")
     description: str = Field(default="", max_length=255, description="Brief description")
@@ -67,7 +71,11 @@ class TransactionBase(BaseModel):
 class TransactionCreate(TransactionBase):
     """Schema for creating a new transaction."""
 
-    pass
+    id: uuid.UUID | None = Field(
+        default=None,
+        description="Chosen by the app, which sends it again when the answer to the first try got "
+        "lost: the entry is then recorded once",
+    )
 
 
 class TransactionUpdate(BaseModel):
@@ -77,7 +85,7 @@ class TransactionUpdate(BaseModel):
     destination_account_id: uuid.UUID | None = None
     # Sending null leaves the entry without a category; leaving it out changes nothing
     category_id: uuid.UUID | None = None
-    amount: Decimal | None = Field(default=None, gt=Decimal("0.00"))
+    amount: Decimal | None = Field(default=None, gt=Decimal("0.00"), le=MAX_MONEY)
     type: str | None = None
     description: str | None = Field(default=None, max_length=255)
     transaction_date: datetime | None = None

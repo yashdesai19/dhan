@@ -16,8 +16,12 @@ export const isApiMode = !isTest || API_URL.length > 0;
  */
 export const LEGAL_URL = 'https://dhan-web.onrender.com/legal';
 
-/** Requests that take longer than this are treated as a network failure. */
-export const REQUEST_TIMEOUT_MS = 15_000;
+/**
+ * Requests that take longer than this are given up on. The server sleeps when nobody uses it and
+ * can need most of a minute to wake up; giving up sooner would report entries as failed that it
+ * saves a moment later.
+ */
+export const REQUEST_TIMEOUT_MS = 75_000;
 
 /** DHAN keeps day and month boundaries in India time (backend DEFAULT_TIMEZONE). */
 export const IST_OFFSET_MINUTES = 330;

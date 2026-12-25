@@ -47,13 +47,70 @@ def _refuse_closed_book(account: Account) -> None:
         )
 
 
+async def _lock_accounts(
+    db: AsyncSession, user_id: uuid.UUID, *account_ids: uuid.UUID | None
+) -> None:
+    """Lock every account a change touches, always in the same order, so two changes at once wait
+    for each other instead of deadlocking."""
+    ids = {account_id for account_id in account_ids if account_id is not None}
+    await db.execute(
+        select(Account.id)
+        .where(Account.id.in_(ids), Account.user_id == user_id)
+        .order_by(Account.id)
+        .with_for_update()
+    )
+
+
+async def _get_transaction_for_update(
+    db: AsyncSession, user_id: uuid.UUID, transaction_id: uuid.UUID
+) -> Transaction:
+    """The user's transaction, locked and read again, so the second of two deletes or edits sent
+    at once sees what the first one did and can't move the money twice."""
+    query = (
+        select(Transaction)
+        .where(Transaction.id == transaction_id, Transaction.user_id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    tx = (await db.execute(query)).scalars().first()
+    if tx is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Transaction not found.",
+        )
+    return tx
+
+
+async def hold_id(db: AsyncSession, new_id: uuid.UUID) -> None:
+    """Requests that save under the same id wait for each other, so the second of two copies of
+    one request sees what the first saved instead of saving it again."""
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(str(new_id), 0))))
+
+
 def _refuse_split(tx: Transaction) -> None:
-    """A group-expense payment changes with its group expense, never on its own."""
-    if tx.type == "split":
+    """A group-expense payment changes with its group expense, never on its own. Once that expense
+    is gone, what is left is an ordinary expense."""
+    if tx.type != "split":
+        return
+    if tx.split_expense_id is not None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This payment belongs to a group expense. Change or delete it in Splits.",
         )
+    tx.type = "expense"
+
+
+async def _revert_balances(db: AsyncSession, user_id: uuid.UUID, tx: Transaction) -> None:
+    """Take back what a transaction did to its accounts."""
+    source = await _get_account_for_update(db, user_id, tx.account_id)
+    if tx.type == "income":
+        source.balance = Decimal(str(source.balance)) - tx.amount
+    else:
+        source.balance = Decimal(str(source.balance)) + tx.amount
+    # A transfer has no destination left once that account was deleted
+    if tx.type == "transfer" and tx.destination_account_id is not None:
+        destination = await _get_account_for_update(db, user_id, tx.destination_account_id)
+        destination.balance = Decimal(str(destination.balance)) - tx.amount
 
 
 async def _validate_category(
@@ -99,10 +156,21 @@ async def create_transaction(
             detail="Transaction amount must be strictly positive.",
         )
 
+    if data.id is not None:
+        await hold_id(db, data.id)
+        saved = await db.get(Transaction, data.id)
+        if saved is not None:
+            if saved.user_id != user_id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT, detail="That id is already in use."
+                )
+            return saved
+
     # Validate category accessibility
     await _validate_category(db, user_id, data.category_id)
 
     # Financial operations under database transaction
+    await _lock_accounts(db, user_id, data.account_id, data.destination_account_id)
     source_acc = await _get_account_for_update(db, user_id, data.account_id)
     _refuse_closed_book(source_acc)
 
@@ -141,6 +209,7 @@ async def create_transaction(
         )
 
     tx = Transaction(
+        id=data.id or uuid.uuid4(),
         user_id=user_id,
         account_id=data.account_id,
         destination_account_id=dest_account_id,
@@ -218,11 +287,12 @@ async def list_transactions(
         query = query.where(Transaction.transaction_date <= assume_local(end_date))
 
     if search:
-        search_term = f"%{search.strip().lower()}%"
+        term = search.strip().lower()
         query = query.where(
             or_(
-                func.lower(Transaction.description).like(search_term),
-                func.lower(Transaction.notes).like(search_term),
+                # autoescape: a typed % or _ is looked for as it is, not as a wildcard
+                func.lower(Transaction.description).contains(term, autoescape=True),
+                func.lower(Transaction.notes).contains(term, autoescape=True),
             )
         )
 
@@ -237,10 +307,13 @@ async def list_transactions(
     elif sort_by == "created_at":
         sort_column = Transaction.created_at
 
+    # Entries can share a date or amount: created_at and id settle the order, or a page could
+    # repeat some entries and leave others out
+    order = [sort_column, Transaction.created_at, Transaction.id]
     if sort_order.lower() == "asc":
-        query = query.order_by(sort_column.asc())
+        query = query.order_by(*(column.asc() for column in order))
     else:
-        query = query.order_by(desc(sort_column))
+        query = query.order_by(*(desc(column) for column in order))
 
     query = query.offset(offset).limit(limit)
     result = await db.execute(query)
@@ -255,27 +328,10 @@ async def delete_transaction(
     transaction_id: uuid.UUID,
 ) -> None:
     """Delete a transaction and atomically revert its financial balance impact."""
-    tx = await get_transaction(db=db, user_id=user_id, transaction_id=transaction_id)
+    tx = await _get_transaction_for_update(db, user_id, transaction_id)
     _refuse_split(tx)
-
-    if tx.type == "expense":
-        # Reversing expense: restore money to account
-        source_acc = await _get_account_for_update(db, user_id, tx.account_id)
-        source_acc.balance = Decimal(str(source_acc.balance)) + tx.amount
-
-    elif tx.type == "income":
-        # Reversing income: deduct money from account
-        source_acc = await _get_account_for_update(db, user_id, tx.account_id)
-        source_acc.balance = Decimal(str(source_acc.balance)) - tx.amount
-
-    elif tx.type == "transfer":
-        # Reversing transfer: refund source, deduct destination
-        source_acc = await _get_account_for_update(db, user_id, tx.account_id)
-        assert tx.destination_account_id is not None
-        dest_acc = await _get_account_for_update(db, user_id, tx.destination_account_id)
-        source_acc.balance = Decimal(str(source_acc.balance)) + tx.amount
-        dest_acc.balance = Decimal(str(dest_acc.balance)) - tx.amount
-
+    await _lock_accounts(db, user_id, tx.account_id, tx.destination_account_id)
+    await _revert_balances(db, user_id, tx)
     await db.delete(tx)
     await db.commit()
 
@@ -287,7 +343,7 @@ async def update_transaction(
     data: TransactionUpdate,
 ) -> Transaction:
     """Update a transaction, atomically adjusting account balances if financial attributes change."""
-    tx = await get_transaction(db=db, user_id=user_id, transaction_id=transaction_id)
+    tx = await _get_transaction_for_update(db, user_id, transaction_id)
     _refuse_split(tx)
 
     # Check if financial attributes are being updated
@@ -300,18 +356,15 @@ async def update_transaction(
 
     if financial_update_requested:
         # Step 1: Revert old financial effect
-        if tx.type == "expense":
-            old_source = await _get_account_for_update(db, user_id, tx.account_id)
-            old_source.balance = Decimal(str(old_source.balance)) + tx.amount
-        elif tx.type == "income":
-            old_source = await _get_account_for_update(db, user_id, tx.account_id)
-            old_source.balance = Decimal(str(old_source.balance)) - tx.amount
-        elif tx.type == "transfer":
-            old_source = await _get_account_for_update(db, user_id, tx.account_id)
-            assert tx.destination_account_id is not None
-            old_dest = await _get_account_for_update(db, user_id, tx.destination_account_id)
-            old_source.balance = Decimal(str(old_source.balance)) + tx.amount
-            old_dest.balance = Decimal(str(old_dest.balance)) - tx.amount
+        await _lock_accounts(
+            db,
+            user_id,
+            tx.account_id,
+            tx.destination_account_id,
+            data.account_id,
+            data.destination_account_id,
+        )
+        await _revert_balances(db, user_id, tx)
 
         # Step 2: Resolve target financial values
         target_type = data.type.lower().strip() if data.type else tx.type
@@ -345,7 +398,9 @@ async def update_transaction(
             new_source.balance = Decimal(str(new_source.balance)) + target_amount
             tx.destination_account_id = None
         elif target_type == "transfer":
-            if not target_dest_id:
+            # Only a transfer whose destination was deleted since may go on without one
+            destination_deleted = tx.type == "transfer" and tx.destination_account_id is None
+            if not target_dest_id and not destination_deleted:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Transfers require a destination account.",
@@ -356,9 +411,10 @@ async def update_transaction(
                     detail="Source account and destination account cannot be the same.",
                 )
             new_source = await _get_account_for_update(db, user_id, target_source_id)
-            new_dest = await _get_account_for_update(db, user_id, target_dest_id)
             new_source.balance = Decimal(str(new_source.balance)) - target_amount
-            new_dest.balance = Decimal(str(new_dest.balance)) + target_amount
+            if target_dest_id:
+                new_dest = await _get_account_for_update(db, user_id, target_dest_id)
+                new_dest.balance = Decimal(str(new_dest.balance)) + target_amount
             tx.destination_account_id = target_dest_id
 
         tx.type = target_type

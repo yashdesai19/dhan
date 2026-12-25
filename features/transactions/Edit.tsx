@@ -8,6 +8,7 @@ import {
   Banner,
   Button,
   ChipGroup,
+  EmptyState,
   ListCard,
   Screen,
   SectionLabel,
@@ -25,6 +26,7 @@ import { AccountSheet } from '@/features/shared/AccountSheet';
 import { CategorySheet } from '@/features/shared/CategorySheet';
 import { DateSheet } from '@/features/shared/DateSheet';
 import { useActiveBook, useMoneyData, useToday } from '@/features/shared/hooks';
+import { LoadError } from '@/features/shared/LoadError';
 import { useToastStore } from '@/store/ui';
 import { space } from '@/theme';
 import type { Account, Category, ID, ISODate, Transaction } from '@/types/domain';
@@ -284,13 +286,24 @@ function EditForm({ t, accounts, categories }: EditFormProps) {
 
 export function EditTransactionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { accounts, categories, transactions, loading } = useMoneyData('all');
+  const { accounts, categories, transactions, loading, error, refetch } = useMoneyData('all');
   const t = transactions.find((x) => x.id === id);
   // A group expense is changed in its group, which works out everyone's share
   if (loading || !t || t.type === 'split')
     return (
       <Screen>
         <TopBar variant="modal" title="Edit" />
+        {loading ? null : error ? (
+          <LoadError what="this entry" onRetry={() => void refetch()} />
+        ) : t ? (
+          <EmptyState
+            icon="users"
+            title="This is a group expense"
+            body="Change it from its group, so everyone’s share stays right."
+          />
+        ) : (
+          <EmptyState icon="receipt" title="Entry not found" body="It may have been deleted." />
+        )}
       </Screen>
     );
   return <EditForm key={t.id} t={t} accounts={accounts} categories={categories} />;
