@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { useAccounts, useBooks, useCategories, useHistory, useTransactions } from '@/data/queries';
 import { today } from '@/mock/clock';
+import { useFiltersStore } from '@/store/filters';
 import { usePrefsStore } from '@/store/prefs';
 import type { Account, Book, Category, ID } from '@/types/domain';
 import { ALL_BOOKS_ID, PERSONAL_BOOK, PERSONAL_BOOK_ID, bookHistory, scopeToBook } from '@/utils/books';
@@ -12,17 +13,31 @@ export function useToday(): { today: string; month: string } {
   return { today: t, month: monthOf(t) };
 }
 
-/** The book the app is showing. A saved id that no longer exists falls back to Personal. */
+/** The book the app is showing. One that was closed or no longer exists falls back to Personal. */
 export function useActiveBook() {
   const saved = usePrefsStore((s) => s.activeBookId);
   const business = useBooks().data;
   return useMemo(() => {
-    const books: Book[] = [PERSONAL_BOOK, ...(business ?? [])];
+    const books: Book[] = [PERSONAL_BOOK, ...(business ?? []).filter((b) => !b.closed)];
+    const closed = (business ?? []).filter((b) => b.closed);
     const hasBusiness = books.length > 1;
     const book = books.find((b) => b.id === saved);
     const id = saved === ALL_BOOKS_ID && hasBusiness ? ALL_BOOKS_ID : (book?.id ?? PERSONAL_BOOK_ID);
-    return { id, book, books, hasBusiness, isBusiness: book?.kind === 'business' };
+    return { id, book, books, closed, hasBusiness, isBusiness: book?.kind === 'business' };
   }, [saved, business]);
+}
+
+/** Shows another book. Filters on one book's accounts and categories would hide all of the next. */
+export function useSwitchBook() {
+  const set = usePrefsStore((s) => s.set);
+  const setFilters = useFiltersStore((s) => s.set);
+  return useCallback(
+    (id: ID) => {
+      set('activeBookId', id);
+      setFilters({ accountIds: [], categoryIds: [] });
+    },
+    [set, setFilters],
+  );
 }
 
 /** Which money a screen reads: the book on show, every book, or Personal alone (budgets). */
@@ -34,8 +49,7 @@ export function useMoneyData(scope: MoneyScope = 'active') {
   const categories = useCategories();
   const transactions = useTransactions();
   const active = useActiveBook();
-  const bookId =
-    scope === 'all' ? ALL_BOOKS_ID : scope === 'personal' ? PERSONAL_BOOK_ID : active.id;
+  const bookId = scope === 'all' ? ALL_BOOKS_ID : scope === 'personal' ? PERSONAL_BOOK_ID : active.id;
   const scoped = useMemo(
     () => scopeToBook(accounts.data ?? [], transactions.data ?? [], bookId),
     [accounts.data, transactions.data, bookId],
@@ -44,6 +58,9 @@ export function useMoneyData(scope: MoneyScope = 'active') {
   const error = accounts.error ?? categories.error ?? transactions.error;
   return {
     accounts: scoped.accounts,
+    /** Every book's accounts, for naming the other end of a transfer between books. */
+    allAccounts: accounts.data ?? [],
+    /** Every book's categories, removed ones too: entries keep showing the one they had. */
     categories: categories.data ?? [],
     transactions: scoped.transactions,
     loading,

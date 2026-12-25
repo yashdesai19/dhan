@@ -12,8 +12,12 @@ export function netBalance(accounts: readonly Account[]): { total: Rupees; count
   return { total: counted.reduce((s, a) => s + a.balance, 0), count: counted.length };
 }
 
-export function inMonth(txs: readonly Transaction[], month: MonthKey): Transaction[] {
-  return txs.filter((t) => monthOf(t.date) === month);
+/** One month, or several taken together (a quarter, a year). */
+export type Months = MonthKey | readonly MonthKey[];
+
+export function inMonth(txs: readonly Transaction[], months: Months): Transaction[] {
+  // Works for both: a month key is text, and every key has the same length
+  return txs.filter((t) => months.includes(monthOf(t.date)));
 }
 
 export interface MonthTotals {
@@ -33,10 +37,10 @@ export function spentOn(t: Transaction): Rupees {
   return 0;
 }
 
-export function monthTotals(txs: readonly Transaction[], month: MonthKey): MonthTotals {
+export function totalsOf(txs: readonly Transaction[]): MonthTotals {
   let income = 0;
   let spent = 0;
-  for (const t of inMonth(txs, month)) {
+  for (const t of txs) {
     if (t.type === 'income') income += t.amount;
     else spent += spentOn(t);
   }
@@ -44,7 +48,10 @@ export function monthTotals(txs: readonly Transaction[], month: MonthKey): Month
   return { income, spent, net, savingsRate: percent(net, income) };
 }
 
-export function categoryTotals(txs: readonly Transaction[], month: MonthKey): Record<ID, Rupees> {
+export const monthTotals = (txs: readonly Transaction[], month: Months): MonthTotals =>
+  totalsOf(inMonth(txs, month));
+
+export function categoryTotals(txs: readonly Transaction[], month: Months): Record<ID, Rupees> {
   const out: Record<ID, Rupees> = {};
   for (const t of inMonth(txs, month)) {
     if (t.type !== 'expense' || !t.categoryId) continue;
@@ -71,33 +78,42 @@ export interface BreakdownSlice {
   token: ChartToken;
 }
 
-/** Home "Where it went": the charted categories by size, then everything else as Other. */
+const CHART_COLOURS: ChartToken[] = ['chart1', 'chart2', 'chart3', 'chart4'];
+
+/**
+ * Home "Where it went": the four largest categories, then the rest of the month's spending as Other
+ * (your share of group expenses has no category, so it is part of that). Two books can have the same
+ * category; with both on show it is one slice.
+ */
 export function spendingBreakdown(
   txs: readonly Transaction[],
-  month: MonthKey,
+  month: Months,
   categories: readonly Category[],
 ): { total: Rupees; slices: BreakdownSlice[] } {
-  const totals = categoryTotals(txs, month);
-  // Your share of group expenses has no category: it goes under Other, so the chart adds up to
-  // the month's spending
-  const splitShares = inMonth(txs, month)
-    .filter((t) => t.type === 'split')
-    .reduce((s, t) => s + spentOn(t), 0);
-  const total = Object.values(totals).reduce((s, v) => s + v, 0) + splitShares;
-  const charted: BreakdownSlice[] = [];
-  let other = splitShares;
-  for (const [id, amount] of Object.entries(totals)) {
+  const total = monthTotals(txs, month).spent;
+  const named = new Map<string, { id: ID; amount: Rupees; token?: ChartToken }>();
+  for (const [id, amount] of Object.entries(categoryTotals(txs, month))) {
     const cat = categories.find((c) => c.id === id);
-    if (cat?.chartToken) {
-      charted.push({ id, label: cat.short, amount, share: 0, token: cat.chartToken });
-    } else {
-      other += amount;
-    }
+    if (!cat || cat.short === 'Other') continue;
+    const same = named.get(cat.short);
+    if (same) same.amount += amount;
+    else named.set(cat.short, { id, amount, token: cat.chartToken });
   }
-  charted.sort((a, b) => b.amount - a.amount);
-  if (other > 0) charted.push({ id: 'other', label: 'Other', amount: other, share: 0, token: 'chart5' });
+  const largest = [...named].sort((a, b) => b[1].amount - a[1].amount).slice(0, CHART_COLOURS.length);
+  // The usual categories keep their colour; the others share the ones left
+  const spare = CHART_COLOURS.filter((t) => !largest.some(([, x]) => x.token === t));
   const share = (v: number) => (total === 0 ? 0 : Math.round((v / total) * 1000) / 10);
-  return { total, slices: charted.map((s) => ({ ...s, share: share(s.amount) })) };
+  const slices = largest.map(([label, x]): BreakdownSlice => ({
+    id: x.id,
+    label,
+    amount: x.amount,
+    share: share(x.amount),
+    token: x.token ?? spare.shift() ?? 'chart5',
+  }));
+  const other = Math.round((total - slices.reduce((s, x) => s + x.amount, 0)) * 100) / 100;
+  if (other > 0)
+    slices.push({ id: 'other', label: 'Other', amount: other, share: share(other), token: 'chart5' });
+  return { total, slices };
 }
 
 export function merchantTotal(txs: readonly Transaction[], month: MonthKey, title: string): Rupees {
@@ -174,14 +190,4 @@ export function applyEffects(
   direction: 1 | -1 = 1,
 ): Account[] {
   return accounts.map((a) => (fx[a.id] ? { ...a, balance: a.balance + direction * (fx[a.id] ?? 0) } : a));
-}
-
-/**
- * Ids of the named expense categories, in the order given. The app's standard categories are found
- * by name because their ids differ between the demo ('food') and the server (a UUID).
- */
-export function expenseCategoryIds(categories: readonly Category[], names: readonly string[]): ID[] {
-  return names
-    .map((name) => categories.find((c) => c.kind === 'expense' && c.short === name)?.id)
-    .filter((id): id is ID => !!id);
 }

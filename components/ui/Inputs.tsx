@@ -1,6 +1,13 @@
-// TextField, Keypad, AmountDisplay.
-import { memo, useEffect, useState, type ReactNode } from 'react';
-import { StyleSheet, TextInput, View, type KeyboardTypeOptions, type TextInputProps } from 'react-native';
+// TextField, AmountInput, Keypad, AmountDisplay.
+import { createContext, memo, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  Platform,
+  StyleSheet,
+  TextInput,
+  View,
+  type KeyboardTypeOptions,
+  type TextInputProps,
+} from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -12,10 +19,15 @@ import Animated, {
 import { useMotionDuration, haptics } from '@/hooks/feedback';
 import { fonts, moneySizes, radius, size, space, textVariants, type ColorName, useColors } from '@/theme';
 import { formatAmountInput } from '@/utils/format';
+import { cleanAmount } from '@/utils/keypad';
 import { Text } from './Text';
 import { Touchable } from './Touchable';
 
 // ---------------------------------------------------------------- TextField
+
+/** Draws the native input inside a TextField. Bottom sheets need their own kind. */
+export const renderPlainInput = (props: TextInputProps): ReactNode => <TextInput {...props} />;
+export const RenderInput = createContext(renderPlainInput);
 
 export interface TextFieldProps extends Omit<TextInputProps, 'style'> {
   label: string;
@@ -39,6 +51,7 @@ export function TextField({
   ...input
 }: TextFieldProps) {
   const c = useColors();
+  const renderInput = useContext(RenderInput);
   const [focused, setFocused] = useState(false);
   const active = forced ?? focused;
   const border = error ? c.expense : active ? c.primary : c.line;
@@ -59,23 +72,23 @@ export function TextField({
           },
         ]}
       >
-        <TextInput
-          {...input}
-          accessibilityLabel={label}
-          accessibilityHint={error ?? hint}
-          placeholderTextColor={c.faint}
-          selectionColor={c.primary}
-          cursorColor={c.primary}
-          onFocus={(e) => {
+        {renderInput({
+          ...input,
+          accessibilityLabel: label,
+          accessibilityHint: error ?? hint,
+          placeholderTextColor: c.faint,
+          selectionColor: c.primary,
+          cursorColor: c.primary,
+          onFocus: (e) => {
             setFocused(true);
             onFocus?.(e);
-          }}
-          onBlur={(e) => {
+          },
+          onBlur: (e) => {
             setFocused(false);
             onBlur?.(e);
-          }}
-          style={[styles.input, { color: c.ink }]}
-        />
+          },
+          style: [styles.input, { color: c.ink }],
+        })}
         {trailing}
       </View>
       {error ? (
@@ -87,6 +100,50 @@ export function TextField({
           {hint}
         </Text>
       ) : null}
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------- AmountInput
+
+/** A large serif amount typed on the phone's keyboard, grouped as you type (Transfer, Edit). */
+export function AmountInput({
+  value,
+  onChange,
+  accessibilityLabel,
+  centered,
+}: {
+  /** As the keypad makes it ("1234.5"); empty shows a faint 0. */
+  value: string;
+  onChange: (value: string) => void;
+  accessibilityLabel: string;
+  centered?: boolean;
+}) {
+  const c = useColors();
+  const shown = value ? formatAmountInput(value) : '';
+  // A browser gives an input a fixed width instead of its text's, which pushes the ₹ off the screen
+  const digits = shown.replace(/\D/g, '').length;
+  const ems = digits * 0.43 + (shown.length - digits) * 0.22 + 0.25;
+  const webWidth = Platform.OS === 'web' ? { width: ems * moneySizes.lg } : null;
+  return (
+    <View style={[styles.typed, centered ? null : styles.grow]}>
+      <Text maxScale={1.3} style={{ fontFamily: fonts.serif, fontSize: moneySizes.xs, color: c.faint }}>
+        ₹
+      </Text>
+      <TextInput
+        accessibilityLabel={accessibilityLabel}
+        value={shown}
+        onChangeText={(text) => onChange(cleanAmount(text))}
+        keyboardType="decimal-pad"
+        placeholder="0"
+        placeholderTextColor={c.faint}
+        selectionColor={c.primary}
+        style={[
+          styles.typedInput,
+          centered ? [styles.typedCentered, webWidth] : styles.grow,
+          { color: c.ink },
+        ]}
+      />
     </View>
   );
 }
@@ -216,6 +273,14 @@ const styles = StyleSheet.create({
     minHeight: size.touch,
     paddingVertical: 0,
   },
+  grow: { flex: 1 },
+  typed: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: space[4],
+  },
+  typedInput: { fontFamily: fonts.serif, fontSize: moneySizes.lg, padding: 0, minHeight: size.touch },
+  typedCentered: { minWidth: size.touch, textAlign: 'center' },
   keypad: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   key: {
     width: '32%',

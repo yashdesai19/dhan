@@ -181,7 +181,7 @@ export function SelectRow({
       <Text variant="body" color="muted" style={styles.grow}>
         {label}
       </Text>
-      <Text variant="body" weight="medium" numberOfLines={1}>
+      <Text variant="body" weight="medium" numberOfLines={1} style={styles.selectValue}>
         {value}
       </Text>
       {onPress ? <Icon name="chevR" size={iconSize.lg} color="faint" strokeWidth={2} /> : null}
@@ -261,6 +261,7 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, minWidth: 0, gap: 2 },
   amount: { alignItems: 'flex-end', gap: 2, flexShrink: 0 },
   selectRow: { paddingVertical: space[14] },
+  selectValue: { maxWidth: '65%' },
   grow: { flex: 1 },
   txRow: { paddingVertical: space[10] },
   highlight: { borderRadius: radius.tile, marginHorizontal: -space[10], paddingHorizontal: space[10] },

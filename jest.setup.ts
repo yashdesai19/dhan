@@ -41,10 +41,16 @@ jest.mock('react-native-reanimated', () => ({
   ...require('react-native-reanimated/mock'),
   useReducedMotion: () => false,
 }));
-jest.mock('@gorhom/bottom-sheet', () => ({
-  __esModule: true,
-  ...require('@gorhom/bottom-sheet/mock'),
-}));
+// The library's mock never finishes closing, which is when a sheet leaves the screen
+jest.mock('@gorhom/bottom-sheet', () => {
+  const mock = require('@gorhom/bottom-sheet/mock');
+  class BottomSheet extends mock.default {
+    close() {
+      (this as unknown as { props: { onClose?: () => void } }).props.onClose?.();
+    }
+  }
+  return { __esModule: true, ...mock, default: BottomSheet };
+});
 
 export const mockRouter = {
   push: jest.fn(),

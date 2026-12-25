@@ -75,6 +75,11 @@ export function initials(name: string): string {
     .join('');
 }
 
+/** "Bills, Food and Transport" */
+export function listNames(names: readonly string[]): string {
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
 export function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }

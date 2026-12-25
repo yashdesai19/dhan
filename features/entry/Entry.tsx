@@ -1,6 +1,6 @@
 // Add expense and Add income: the fastest flows in the app (spec §14).
 import { useState, type ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
@@ -11,29 +11,42 @@ import {
   Button,
   ChipGroup,
   Keypad,
+  SheetOver,
   TextButton,
   TextField,
   type KeypadKey,
 } from '@/components';
-import { useAddExpense, useAddIncome, useChipOrder } from '@/data/queries';
+import { useAccounts, useAddExpense, useAddIncome, useCategories, useCreateRecurring } from '@/data/queries';
 import { undo } from '@/data/queries/actions';
-import { useActiveBook, useMoneyData, useToday } from '@/features/shared/hooks';
+import { isApiMode } from '@/data/repositories';
+import { AccountSheet } from '@/features/shared/AccountSheet';
+import { CategorySheet } from '@/features/shared/CategorySheet';
+import { DateSheet } from '@/features/shared/DateSheet';
+import { useActiveBook, useToday } from '@/features/shared/hooks';
 import { useReturnTo } from '@/features/shared/nav';
 import { amountValue, pressKey, useEntryDraftStore } from '@/store/drafts';
 import { useHighlightStore, useToastStore } from '@/store/ui';
 import { layout, space, useColors } from '@/theme';
-import { businessChips } from '@/utils/books';
-import { addDays } from '@/utils/dates';
+import type { CategoryKind, ID, Transaction } from '@/types/domain';
+import { ALL_BOOKS_ID, PERSONAL_BOOK_ID } from '@/utils/books';
+import { bookOf, categoriesOf, categoryOptions } from '@/utils/categories';
+import { dateLabel, dayLabel, dayMonth, monthOf } from '@/utils/dates';
 import { formatAmountInput, inr } from '@/utils/format';
-import { dateLabel, EntryHeader, EntryPill, nextAccount, useValidDraftIds } from './EntryParts';
+import { firstRepeat } from '@/utils/recurring';
+import { EntryHeader, EntryPill, useValidDraftIds } from './EntryParts';
 
-function useEntry(kind: 'expense' | 'income') {
-  const { today } = useToday();
-  const { accounts, categories, loading } = useMoneyData();
-  const { isBusiness } = useActiveBook();
-  const standardChips = useChipOrder().data;
-  const chipOrder = isBusiness ? businessChips(categories) : standardChips;
-  useValidDraftIds(accounts, categories, chipOrder, isBusiness);
+type Picker = 'account' | 'date' | 'category';
+
+function useEntry(kind: CategoryKind) {
+  const { today, month } = useToday();
+  const accountsQuery = useAccounts();
+  const categoriesQuery = useCategories();
+  // Every open book's accounts: the one chosen decides which book the entry goes in
+  const accounts = accountsQuery.data ?? [];
+  const categories = categoriesQuery.data ?? [];
+  const loading = accountsQuery.isPending || categoriesQuery.isPending;
+  const active = useActiveBook();
+  useValidDraftIds(accounts, categories, active.id);
   const draft = useEntryDraftStore((s) => s.draft);
   const patch = useEntryDraftStore((s) => s.patch);
   const reset = useEntryDraftStore((s) => s.reset);
@@ -44,142 +57,250 @@ function useEntry(kind: 'expense' | 'income') {
   const qc = useQueryClient();
   const addExpense = useAddExpense();
   const addIncome = useAddIncome();
+  const [picking, setPicking] = useState<Picker | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [repeat, setRepeat] = useState(false);
+  const addRecurring = useCreateRecurring();
 
-  const order = kind === 'expense' ? (chipOrder?.expense ?? []) : (chipOrder?.income ?? []);
-  const options = order
-    .map((id) => categories.find((c) => c.id === id))
-    .filter((c): c is NonNullable<typeof c> => !!c)
-    .map((c) => ({ value: c.id, label: c.short }));
-  const catId = kind === 'expense' ? draft.categoryId : draft.incomeSourceId;
-  const cat = categories.find((c) => c.id === catId);
-  const live = accounts.filter((a) => !a.archived);
-  const account = live.find((a) => a.id === draft.accountId) ?? live[0];
+  const account = accounts.find((a) => a.id === draft.accountId && !a.archived);
+  const shownBook = active.id === ALL_BOOKS_ID ? PERSONAL_BOOK_ID : active.id;
+  const bookId = account ? bookOf(account) : shownBook;
+  const book = active.books.find((b) => b.id === bookId);
+  const offered = categoriesOf(categories, bookId, kind);
+  const field = kind === 'expense' ? 'categoryId' : 'incomeSourceId';
+  const category = offered.find((c) => c.id === draft[field]);
   const value = amountValue(draft.amount);
-  const pending = addExpense.isPending || addIncome.isPending;
+
+  const saved = (t: Transaction, snapshot: typeof draft, recurring?: { id?: ID; next: string }) => {
+    const elsewhere = active.id !== ALL_BOOKS_ID && bookId !== active.id ? ` in ${book?.name ?? ''}` : '';
+    const when = monthOf(t.date) === month ? '' : ` · ${dayLabel(t.date, today)}`;
+    const repeats = !recurring
+      ? ''
+      : recurring.id
+        ? ` · repeats on ${dayMonth(recurring.next)}`
+        : ' · couldn’t set it to repeat';
+    reset();
+    highlight(t.id);
+    returnTo('/(tabs)');
+    show({
+      message: `${kind === 'expense' ? 'Expense saved' : 'Income added'} · ${t.title} ${inr(t.amount)}${elsewhere}${when}${repeats}`,
+      actionLabel: 'Undo',
+      onAction: () => {
+        void undo.createdTransaction(qc, t.id, recurring?.id).then(() => {
+          restore(snapshot);
+          router.push(kind === 'expense' ? '/add/expense' : '/add/income');
+        });
+      },
+    });
+  };
 
   const save = () => {
     setError(null);
-    // Still loading: keep the draft's account rather than dropping the tap
-    if (!account && !loading) {
-      setError('Please add an account in Accounts first.');
+    if (!loading && !account) {
+      setError(
+        accountsQuery.error
+          ? 'Couldn’t load your accounts. Check your connection and try again.'
+          : `Add an account to ${active.hasBusiness ? (book?.name ?? 'this book') : 'DHAN'} first.`,
+      );
+      return;
+    }
+    if (!loading && !category) {
+      setError('Choose a category.');
       return;
     }
     const snapshot = draft;
-    const input = {
-      amount: value,
-      categoryId: catId,
-      accountId: account?.id ?? draft.accountId,
-      date: draft.date,
-      note: draft.note || undefined,
-    };
-    const onSuccess = (t: { id: string; title: string; amount: number }) => {
-      reset();
-      highlight(t.id);
-      returnTo('/(tabs)');
-      show({
-        message:
-          kind === 'expense'
-            ? `Expense saved · ${t.title} ${inr(t.amount)}`
-            : `Income added · ${t.title} ${inr(t.amount)}`,
-        actionLabel: 'Undo',
-        onAction: () => {
-          void undo.createdTransaction(qc, t.id).then(() => {
-            restore(snapshot);
-            router.push(kind === 'expense' ? '/add/expense' : '/add/income');
-          });
+    const add = kind === 'expense' ? addExpense : addIncome;
+    add.mutate(
+      {
+        amount: value,
+        // Still loading: keep the draft's own ids rather than dropping the tap
+        categoryId: category?.id ?? draft[field],
+        accountId: account?.id ?? draft.accountId,
+        date: draft.date,
+        note: draft.note || undefined,
+      },
+      {
+        onSuccess: (t) => {
+          if (!repeat) return saved(t, snapshot);
+          const next = firstRepeat(t.date, today);
+          addRecurring.mutate(
+            {
+              name: t.title,
+              kind: kind === 'income' ? 'income' : 'bill',
+              amount: t.amount,
+              accountId: t.accountId ?? draft.accountId,
+              categoryId: t.categoryId,
+              note: t.note,
+              nextDate: next,
+              day: Number(t.date.slice(8, 10)),
+              auto: true,
+            },
+            {
+              onSuccess: (id) => saved(t, snapshot, { id, next }),
+              // The entry itself is saved: say what isn't, rather than have it entered twice
+              onError: () => saved(t, snapshot, { next }),
+            },
+          );
         },
-      });
-    };
-    const onError = (e: Error) => setError(e.message);
-    if (kind === 'expense') addExpense.mutate(input, { onSuccess, onError });
-    else addIncome.mutate(input, { onSuccess, onError });
+        onError: (e) => setError(e.message),
+      },
+    );
   };
+
+  const closed = () => setPicking(null);
+  const sheet =
+    picking === 'date' ? (
+      <DateSheet
+        value={draft.date ?? today}
+        onPick={(d) => patch({ date: d === today ? undefined : d })}
+        onClosed={closed}
+      />
+    ) : picking === 'account' ? (
+      <AccountSheet
+        title={kind === 'expense' ? 'Paid from' : 'Received in'}
+        value={account?.id}
+        onPick={(a) => patch({ accountId: a.id })}
+        onClosed={closed}
+      />
+    ) : picking === 'category' ? (
+      <CategorySheet
+        kind={kind}
+        bookId={bookId}
+        onSaved={(c) => patch({ [field]: c.id })}
+        onClosed={closed}
+      />
+    ) : null;
 
   return {
     today,
-    accounts,
-    categories,
     draft,
     patch,
-    options,
-    catId,
-    cat,
     account,
+    bookName: active.hasBusiness ? book?.name : undefined,
+    isBusiness: book?.kind === 'business',
+    category,
+    options: categoryOptions(offered),
+    chooseCategory: (id: string) => patch({ [field]: id }),
     value,
     save,
-    pending,
+    // The server's ids aren't known yet, so an entry could land in the wrong book
+    pending:
+      addExpense.isPending ||
+      addIncome.isPending ||
+      addRecurring.isPending ||
+      (isApiMode && loading && !account),
     error,
+    repeat,
+    setRepeat,
+    setPicking,
+    sheet,
   };
 }
 
-function Frame({ children }: { children: ReactNode }) {
+type Entry = ReturnType<typeof useEntry>;
+
+/** Fills the screen. It only scrolls on a phone too short for all of it, or with very large text. */
+function Frame({ sheet, children }: { sheet: ReactNode; children: ReactNode }) {
   const c = useColors();
   const insets = useSafeAreaInsets();
   return (
-    <View
-      style={[
-        styles.frame,
-        {
-          backgroundColor: c.bg,
-          paddingTop: insets.top + space[8],
-          paddingBottom: Math.max(insets.bottom, space[20]),
-          paddingHorizontal: layout.gutter,
-        },
-      ]}
-    >
+    <SheetOver sheet={sheet}>
+      <ScrollView
+        style={{ backgroundColor: c.bg }}
+        contentContainerStyle={[
+          styles.frame,
+          {
+            paddingTop: insets.top + space[8],
+            paddingBottom: Math.max(insets.bottom, space[20]),
+            paddingHorizontal: layout.gutter,
+          },
+        ]}
+        alwaysBounceVertical={false}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {children}
+      </ScrollView>
+    </SheetOver>
+  );
+}
+
+/** Which book, account and day the entry goes in. Each opens its picker. */
+function Pills({
+  e,
+  accountPrefix = '',
+  children,
+}: {
+  e: Entry;
+  accountPrefix?: string;
+  children?: ReactNode;
+}) {
+  const pickAccount = () => (e.account ? e.setPicking('account') : router.push('/accounts/edit'));
+  return (
+    <View style={styles.pills}>
+      {e.bookName ? (
+        <EntryPill
+          icon={e.isBusiness ? 'briefcase' : 'home'}
+          label={e.bookName}
+          accessibilityHint="Chooses the book and account"
+          onPress={() => e.setPicking('account')}
+        />
+      ) : null}
+      <EntryPill
+        icon="card"
+        label={e.account ? `${accountPrefix}${e.account.name}` : 'Add account'}
+        chevron={!!e.account}
+        accessibilityHint={e.account ? 'Chooses another account' : undefined}
+        onPress={pickAccount}
+      />
+      <EntryPill
+        icon="calendar"
+        label={dateLabel(e.draft.date, e.today)}
+        accessibilityHint="Chooses the date"
+        onPress={() => e.setPicking('date')}
+      />
       {children}
     </View>
   );
 }
 
+function Categories({ e }: { e: Entry }) {
+  return (
+    <ChipGroup
+      wrap={false}
+      options={e.options}
+      selected={e.category ? [e.category.id] : []}
+      onChange={([v]) => v && e.chooseCategory(v)}
+      trailing={{ label: '+ New', onPress: () => e.setPicking('category') }}
+    />
+  );
+}
+
+function ErrorBanner({ children }: { children: string | null }) {
+  return children ? (
+    <Banner icon="alert" tone="error">
+      {children}
+    </Banner>
+  ) : null;
+}
+
 export function AddExpenseScreen() {
   const e = useEntry('expense');
   const [noteOpen, setNoteOpen] = useState(!!e.draft.note);
-  const [repeat, setRepeat] = useState(false);
   const empty = e.value === 0;
   const onKey = (k: KeypadKey) => e.patch({ amount: pressKey(e.draft.amount, k) });
 
   return (
-    <Frame>
+    <Frame sheet={e.sheet}>
       <EntryHeader kind="expense" />
       <View style={styles.center}>
         <AmountDisplay
           value={e.draft.amount}
           accessibilityLabel={`Amount ${formatAmountInput(e.draft.amount)} rupees`}
         />
-        <View style={styles.pills}>
-          <EntryPill
-            icon="card"
-            label={e.account?.name ?? 'Account'}
-            chevron
-            accessibilityHint="Switches to your next account"
-            onPress={() => {
-              const live = e.accounts.filter((a) => !a.archived);
-              if (live.length === 0) {
-                router.push('/accounts/edit');
-                return;
-              }
-              const n = nextAccount(e.accounts, e.account?.id ?? e.draft.accountId);
-              if (n) e.patch({ accountId: n.id });
-            }}
-          />
-          <EntryPill
-            icon="calendar"
-            label={dateLabel(e.draft.date, e.today)}
-            accessibilityHint="Switches between today and yesterday"
-            onPress={() =>
-              e.patch({ date: e.draft.date && e.draft.date !== e.today ? undefined : addDays(e.today, -1) })
-            }
-          />
-        </View>
+        <Pills e={e} />
       </View>
-      <ChipGroup
-        wrap={false}
-        options={e.options}
-        selected={[e.catId]}
-        onChange={([v]) => v && e.patch({ categoryId: v })}
-      />
+      <Categories e={e} />
       {noteOpen ? (
         <TextField
           label="Note"
@@ -198,17 +319,19 @@ export function AddExpenseScreen() {
             router.replace({ pathname: '/add/split', params: { amount: String(Math.round(e.value) || '') } })
           }
         />
-        <TextButton label={repeat ? '✓ Repeats' : '+ Repeat'} size="sm" onPress={() => setRepeat(!repeat)} />
+        <TextButton
+          label={e.repeat ? '✓ Every month' : '+ Repeat'}
+          size="sm"
+          onPress={() => e.setRepeat(!e.repeat)}
+        />
       </View>
-      {e.error ? (
-        <Banner icon="alert" tone="error">
-          {e.error}
-        </Banner>
-      ) : null}
+      <ErrorBanner>{e.error}</ErrorBanner>
       <Keypad onKey={onKey} />
       <Button
         label={
-          empty ? 'Enter an amount' : `Save ₹${formatAmountInput(e.draft.amount)} · ${e.cat?.short ?? ''}`
+          empty
+            ? 'Enter an amount'
+            : `Save ₹${formatAmountInput(e.draft.amount)} · ${e.category?.short ?? ''}`
         }
         disabled={empty}
         loading={e.pending}
@@ -221,12 +344,11 @@ export function AddExpenseScreen() {
 export function AddIncomeScreen() {
   const e = useEntry('income');
   const [noteOpen, setNoteOpen] = useState(!!e.draft.note);
-  const [custom, setCustom] = useState<string | null>(null);
   const empty = e.value === 0;
   const onKey = (k: KeypadKey) => e.patch({ amount: pressKey(e.draft.amount, k) });
 
   return (
-    <Frame>
+    <Frame sheet={e.sheet}>
       <EntryHeader kind="income" />
       <View style={styles.center}>
         <AmountDisplay
@@ -234,63 +356,20 @@ export function AddIncomeScreen() {
           tone="income"
           accessibilityLabel={`Amount plus ${formatAmountInput(e.draft.amount)} rupees`}
         />
-        <View style={styles.pills}>
-          <EntryPill
-            label={`To ${e.account?.name ?? 'account'}`}
-            accessibilityHint="Switches to your next account"
-            onPress={() => {
-              const n = nextAccount(e.accounts, e.draft.accountId);
-              if (n) e.patch({ accountId: n.id });
-            }}
-          />
-          <EntryPill
-            label={dateLabel(e.draft.date, e.today)}
-            onPress={() =>
-              e.patch({ date: e.draft.date && e.draft.date !== e.today ? undefined : addDays(e.today, -1) })
-            }
-          />
+        <Pills e={e} accountPrefix="To ">
           <EntryPill label={noteOpen ? '− Note' : '+ Note'} onPress={() => setNoteOpen(!noteOpen)} />
-        </View>
+          <EntryPill label={e.repeat ? '✓ Every month' : '+ Repeat'} onPress={() => e.setRepeat(!e.repeat)} />
+        </Pills>
       </View>
-      <ChipGroup
-        wrap={false}
-        options={e.options}
-        selected={[e.catId]}
-        onChange={([v]) => v && e.patch({ incomeSourceId: v })}
-        trailing={{ label: '+ Custom', onPress: () => setCustom(custom === null ? '' : null) }}
-      />
-      {custom !== null ? (
-        <TextField
-          label="Income source"
-          value={custom}
-          onChangeText={(v) => {
-            setCustom(v);
-            const isOther = (c: { kind: string; name: string }) =>
-              c.kind === 'income' && /^other/i.test(c.name);
-            // The book's own "Other" chip first; a business book only keeps ids from its chips
-            const other =
-              e.categories.find((c) => isOther(c) && e.options.some((o) => o.value === c.id)) ??
-              e.categories.find(isOther);
-            e.patch({ incomeSourceId: other?.id ?? 'other-in', note: v });
-          }}
-          placeholder="For example, Rent from tenant"
-          autoFocus
-        />
-      ) : null}
+      <Categories e={e} />
       {noteOpen ? (
         <TextField label="Note" value={e.draft.note} onChangeText={(note) => e.patch({ note })} autoFocus />
       ) : null}
-      {e.error ? (
-        <Banner icon="alert" tone="error">
-          {e.error}
-        </Banner>
-      ) : null}
+      <ErrorBanner>{e.error}</ErrorBanner>
       <Keypad onKey={onKey} />
       <Button
         label={
-          empty
-            ? 'Enter an amount'
-            : `Add ₹${formatAmountInput(e.draft.amount)} · ${custom?.trim() || e.cat?.short || ''}`
+          empty ? 'Enter an amount' : `Add ₹${formatAmountInput(e.draft.amount)} · ${e.category?.short ?? ''}`
         }
         disabled={empty}
         loading={e.pending}
@@ -301,8 +380,8 @@ export function AddIncomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  frame: { flex: 1, gap: space[14] },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space[14], minHeight: 140 },
+  frame: { flexGrow: 1, gap: space[14] },
+  center: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: space[14], minHeight: 140 },
   pills: { flexDirection: 'row', gap: space[8], flexWrap: 'wrap', justifyContent: 'center' },
   extras: { flexDirection: 'row', gap: space[16], flexWrap: 'wrap' },
 });

@@ -1,10 +1,11 @@
 // Transfer: account A → amount → account B. Never counted as spending (spec §6).
 import { useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 
 import {
+  AmountInput,
   Banner,
   Button,
   Card,
@@ -12,33 +13,30 @@ import {
   IconTile,
   Screen,
   SectionLabel,
+  SheetOver,
   StickyFooter,
   Text,
   TextField,
   Touchable,
 } from '@/components';
-import { useAddTransfer } from '@/data/queries';
+import { useAccounts, useAddTransfer, useCategories } from '@/data/queries';
 import { undo } from '@/data/queries/actions';
-import { useMoneyData, useToday } from '@/features/shared/hooks';
+import { ACCOUNT_ICON } from '@/features/accounts/describe';
+import { AccountSheet } from '@/features/shared/AccountSheet';
+import { DateSheet } from '@/features/shared/DateSheet';
+import { useActiveBook, useToday } from '@/features/shared/hooks';
 import { useReturnTo } from '@/features/shared/nav';
-import { useEntryDraftStore } from '@/store/drafts';
+import { amountValue, useEntryDraftStore } from '@/store/drafts';
 import { useHighlightStore, useToastStore } from '@/store/ui';
-import { fonts, iconSize, moneySizes, radius, size, space, useColors } from '@/theme';
+import { iconSize, radius, size, space, useColors } from '@/theme';
 import type { Account } from '@/types/domain';
-import { addDays } from '@/utils/dates';
-import { groupIN, inr } from '@/utils/format';
-import { dateLabel, EntryHeader, EntryPill, nextAccount, useValidDraftIds } from './EntryParts';
+import { bookOf } from '@/utils/categories';
+import { dateLabel } from '@/utils/dates';
+import { formatAmountInput, inr } from '@/utils/format';
+import { EntryHeader, EntryPill, useValidDraftIds } from './EntryParts';
 
-const ICON: Record<Account['type'], 'bank' | 'cash' | 'coin' | 'card' | 'wallet' | 'tag'> = {
-  bank: 'bank',
-  cash: 'cash',
-  savings: 'coin',
-  credit: 'card',
-  wallet: 'wallet',
-  custom: 'tag',
-};
-
-function AccountCard({
+/** One end of a transfer; tapping it opens the account picker. */
+export function AccountCard({
   label,
   account,
   sub,
@@ -54,10 +52,10 @@ function AccountCard({
     <Touchable
       onPress={onPress}
       accessibilityLabel={`${label}: ${account?.name ?? ''}, ${sub}`}
-      accessibilityHint="Switches to your next account"
+      accessibilityHint="Chooses another account"
       style={[styles.acct, { backgroundColor: c.surface, borderColor: c.line }]}
     >
-      <IconTile icon={account ? ICON[account.type] : 'bank'} />
+      <IconTile icon={account ? ACCOUNT_ICON[account.type] : 'bank'} />
       <View style={styles.grow}>
         <Text variant="micro" weight="semibold" color="muted" style={styles.tracking}>
           {label}
@@ -76,8 +74,11 @@ export function TransferScreen() {
   const c = useColors();
   const { today } = useToday();
   // Every book's accounts: this is how money moves between a business and personal
-  const { accounts, categories, loading } = useMoneyData('all');
-  useValidDraftIds(accounts, categories);
+  const accountsQuery = useAccounts();
+  const accounts = accountsQuery.data ?? [];
+  const loading = accountsQuery.isPending;
+  const active = useActiveBook();
+  useValidDraftIds(accounts, useCategories().data ?? [], active.id);
   const draft = useEntryDraftStore((s) => s.draft);
   const patch = useEntryDraftStore((s) => s.patch);
   const reset = useEntryDraftStore((s) => s.reset);
@@ -87,14 +88,20 @@ export function TransferScreen() {
   const returnTo = useReturnTo();
   const qc = useQueryClient();
   const add = useAddTransfer();
-  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(!!draft.note);
+  const [picking, setPicking] = useState<'from' | 'to' | 'date' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const live = accounts.filter((a) => !a.archived);
   const from = live.find((a) => a.id === draft.fromId) ?? live[0];
   const to = live.find((a) => a.id === draft.toId) ?? live.find((a) => a.id !== from?.id);
-  const amount = Number(draft.amount.split('.')[0] || '0');
+  const amount = amountValue(draft.amount);
   const empty = amount === 0;
+  /** What an end shows under its name: its book too, once there is more than one. */
+  const about = (what: string, a?: Account) => {
+    const book = active.hasBusiness && a ? active.books.find((b) => b.id === bookOf(a))?.name : undefined;
+    return [book, `${what} ${inr(a?.balance ?? 0)}`].filter(Boolean).join(' · ');
+  };
 
   const submit = () => {
     setError(null);
@@ -129,116 +136,125 @@ export function TransferScreen() {
     );
   };
 
+  const closed = () => setPicking(null);
+  const sheet =
+    picking === 'date' ? (
+      <DateSheet
+        value={draft.date ?? today}
+        onPick={(d) => patch({ date: d === today ? undefined : d })}
+        onClosed={closed}
+      />
+    ) : picking ? (
+      <AccountSheet
+        title={picking === 'from' ? 'Move from' : 'Move to'}
+        value={picking === 'from' ? from?.id : to?.id}
+        onPick={(a) => {
+          // Choosing the account at the other end swaps the two
+          if (picking === 'from') patch({ fromId: a.id, toId: a.id === to?.id ? from?.id : to?.id });
+          else patch({ toId: a.id, fromId: a.id === from?.id ? to?.id : from?.id });
+        }}
+        onClosed={closed}
+      />
+    ) : null;
+
   return (
-    <Screen
-      top="stack"
-      bottom="footer"
-      gap={space[20]}
-      keyboard
-      overlay={
-        <StickyFooter>
-          <Button
-            label={empty ? 'Enter an amount' : `Move ${inr(amount)}`}
-            disabled={empty}
-            loading={add.isPending}
-            onPress={submit}
-          />
-        </StickyFooter>
-      }
-    >
-      <EntryHeader kind="transfer" />
-      <View style={styles.flow}>
-        <AccountCard
-          label="FROM"
-          account={from}
-          sub={`Available ${inr(from?.balance ?? 0)}`}
-          onPress={() => {
-            const n = nextAccount(accounts, draft.fromId, draft.toId);
-            if (n) patch({ fromId: n.id });
-          }}
-        />
-        <View style={styles.mid}>
-          <View style={styles.rail}>
-            <View style={[styles.railLine, { backgroundColor: c.line }]} />
-            <View style={[styles.railIcon, { backgroundColor: c.primarySoft }]}>
-              <Icon name="down" size={iconSize.xl} color="primary" strokeWidth={2} />
-            </View>
-            <View style={[styles.railLine, { backgroundColor: c.line }]} />
-          </View>
-          <View style={styles.amount}>
-            <Text maxScale={1.3} style={{ fontFamily: fonts.serif, fontSize: moneySizes.xs, color: c.faint }}>
-              ₹
-            </Text>
-            <TextInput
-              accessibilityLabel="Amount to move"
-              value={amount ? groupIN(amount) : ''}
-              placeholder="0"
-              placeholderTextColor={c.faint}
-              onChangeText={(v) => patch({ amount: v.replace(/[^\d]/g, '').slice(0, 9) || '0' })}
-              keyboardType="number-pad"
-              selectionColor={c.primary}
-              style={[styles.amountInput, { color: c.ink }]}
+    <SheetOver sheet={sheet}>
+      <Screen
+        top="stack"
+        bottom="footer"
+        gap={space[20]}
+        keyboard
+        overlay={
+          <StickyFooter>
+            <Button
+              label={empty ? 'Enter an amount' : `Move ₹${formatAmountInput(draft.amount)}`}
+              disabled={empty}
+              loading={add.isPending}
+              onPress={submit}
             />
+          </StickyFooter>
+        }
+      >
+        <EntryHeader kind="transfer" />
+        <View style={styles.flow}>
+          <AccountCard
+            label="FROM"
+            account={from}
+            sub={about('Available', from)}
+            onPress={() => setPicking('from')}
+          />
+          <View style={styles.mid}>
+            <View style={styles.rail}>
+              <View style={[styles.railLine, { backgroundColor: c.line }]} />
+              <View style={[styles.railIcon, { backgroundColor: c.primarySoft }]}>
+                <Icon name="down" size={iconSize.xl} color="primary" strokeWidth={2} />
+              </View>
+              <View style={[styles.railLine, { backgroundColor: c.line }]} />
+            </View>
+            <AmountInput
+              accessibilityLabel="Amount to move"
+              value={draft.amount === '0' ? '' : draft.amount}
+              onChange={(v) => patch({ amount: v || '0' })}
+            />
+            <Touchable
+              accessibilityLabel="Swap accounts"
+              onPress={() => patch({ fromId: draft.toId, toId: draft.fromId })}
+              style={[styles.swap, { borderColor: c.line, backgroundColor: c.surface }]}
+            >
+              <Icon name="swap" size={iconSize.lg} />
+            </Touchable>
           </View>
-          <Touchable
-            accessibilityLabel="Swap accounts"
-            onPress={() => patch({ fromId: draft.toId, toId: draft.fromId })}
-            style={[styles.swap, { borderColor: c.line, backgroundColor: c.surface }]}
-          >
-            <Icon name="swap" size={iconSize.lg} />
-          </Touchable>
+          <AccountCard label="TO" account={to} sub={about('Balance', to)} onPress={() => setPicking('to')} />
         </View>
-        <AccountCard
-          label="TO"
-          account={to}
-          sub={`Balance ${inr(to?.balance ?? 0)}`}
-          onPress={() => {
-            const n = nextAccount(accounts, draft.toId, draft.fromId);
-            if (n) patch({ toId: n.id });
-          }}
-        />
-      </View>
-      <View style={styles.pills}>
-        <EntryPill
-          label={dateLabel(draft.date, today)}
-          onPress={() => patch({ date: draft.date && draft.date !== today ? undefined : addDays(today, -1) })}
-        />
-        <EntryPill label={noteOpen ? '− Note' : '+ Note'} onPress={() => setNoteOpen(!noteOpen)} />
-      </View>
-      {noteOpen ? (
-        <TextField label="Note" value={draft.note} onChangeText={(note) => patch({ note })} autoFocus />
-      ) : null}
-      <Card gap={space[10]}>
-        <SectionLabel>After this transfer</SectionLabel>
-        {[
-          { name: from?.name ?? '', before: from?.balance ?? 0, after: (from?.balance ?? 0) - amount },
-          { name: to?.name ?? '', before: to?.balance ?? 0, after: (to?.balance ?? 0) + amount },
-        ].map((r) => (
-          <View
-            key={r.name}
-            style={styles.between}
-            accessible
-            accessibilityLabel={`${r.name} ${inr(r.before)} becomes ${inr(r.after)}`}
-          >
-            <Text variant="body">{r.name}</Text>
-            <Text variant="body" tabular>
-              {`${inr(r.before)} → `}
-              <Text variant="body" weight="semibold" tabular>
-                {inr(r.after)}
+        <View style={styles.pills}>
+          <EntryPill
+            icon="calendar"
+            label={dateLabel(draft.date, today)}
+            accessibilityHint="Chooses the date"
+            onPress={() => setPicking('date')}
+          />
+          <EntryPill label={noteOpen ? '− Note' : '+ Note'} onPress={() => setNoteOpen(!noteOpen)} />
+        </View>
+        {noteOpen ? (
+          <TextField label="Note" value={draft.note} onChangeText={(note) => patch({ note })} autoFocus />
+        ) : null}
+        <Card gap={space[10]}>
+          <SectionLabel>After this transfer</SectionLabel>
+          {[
+            {
+              end: 'from',
+              name: from?.name ?? '',
+              before: from?.balance ?? 0,
+              after: (from?.balance ?? 0) - amount,
+            },
+            { end: 'to', name: to?.name ?? '', before: to?.balance ?? 0, after: (to?.balance ?? 0) + amount },
+          ].map((r) => (
+            <View
+              key={r.end}
+              style={styles.between}
+              accessible
+              accessibilityLabel={`${r.name} ${inr(r.before)} becomes ${inr(r.after)}`}
+            >
+              <Text variant="body">{r.name}</Text>
+              <Text variant="body" tabular>
+                {`${inr(r.before)} → `}
+                <Text variant="body" weight="semibold" tabular>
+                  {inr(r.after)}
+                </Text>
               </Text>
-            </Text>
-          </View>
-        ))}
-      </Card>
-      <Banner icon="info" tone="neutral">
-        Transfers aren’t spending. Your budget and reports stay the same.
-      </Banner>
-      {error ? (
-        <Banner icon="alert" tone="error">
-          {error}
+            </View>
+          ))}
+        </Card>
+        <Banner icon="info" tone="neutral">
+          Transfers aren’t spending. Your budget and reports stay the same.
         </Banner>
-      ) : null}
-    </Screen>
+        {error ? (
+          <Banner icon="alert" tone="error">
+            {error}
+          </Banner>
+        ) : null}
+      </Screen>
+    </SheetOver>
   );
 }
 
@@ -258,14 +274,6 @@ const styles = StyleSheet.create({
   rail: { width: 40, alignItems: 'center', gap: space[4] },
   railLine: { width: 2, height: 20 },
   railIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  amount: { flex: 1, flexDirection: 'row', alignItems: 'flex-end', gap: space[4] },
-  amountInput: {
-    flex: 1,
-    fontFamily: fonts.serif,
-    fontSize: moneySizes.lg,
-    padding: 0,
-    minHeight: size.touch,
-  },
   swap: {
     width: size.iconButton,
     height: size.iconButton,

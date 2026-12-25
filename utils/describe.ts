@@ -1,6 +1,6 @@
 // How a transaction reads in a row: icon, tone, subtitle, signed amount and a spoken label.
 import type { IconName } from '@/components/icons/paths';
-import type { Account, Category, Transaction } from '@/types/domain';
+import type { Account, Category, ID, Transaction } from '@/types/domain';
 import { dayMonth, time12 } from './dates';
 import { inr, inrSpoken } from './format';
 
@@ -15,6 +15,20 @@ export interface TxView {
   a11y: string;
 }
 
+/**
+ * A transfer is titled after its two accounts, by the names they have now, so renaming an account
+ * shows on old transfers too. One given a title of its own keeps it.
+ */
+export function transactionTitle(t: Transaction, accounts: readonly Account[]): string {
+  const own = t.title && t.title !== 'Transfer' && !t.title.includes('→');
+  if (t.type !== 'transfer' || own) return t.title;
+  const name = (id?: ID) => accounts.find((a) => a.id === id)?.name;
+  const from = name(t.accountId);
+  const to = name(t.toAccountId);
+  return from && to ? `${from} → ${to}` : t.title;
+}
+
+/** `accounts` should be every account the user has: a transfer's other end can be in another book. */
 export function describeTransaction(
   t: Transaction,
   categories: readonly Category[],
@@ -23,6 +37,7 @@ export function describeTransaction(
 ): TxView {
   const cat = categories.find((c) => c.id === t.categoryId);
   const acct = accounts.find((a) => a.id === t.accountId)?.name;
+  const title = transactionTitle(t, accounts);
   const when = t.date === opts.today ? time12(t.time) : opts.showDate ? dayMonth(t.date) : '';
   const join = (...xs: (string | undefined)[]) => xs.filter(Boolean).join(' · ');
 
@@ -41,12 +56,12 @@ export function describeTransaction(
       return {
         icon: 'transfer',
         tone: 'neutral',
-        title: t.title,
+        title,
         subtitle: join('Transfer', t.detail, when),
         amount: inr(t.amount, 'none'),
         amountColor: opts.quietTransfers ? 'muted' : 'ink',
         note: opts.quietTransfers ? undefined : 'not spending',
-        a11y: `${t.title}, transfer, ${inrSpoken(t.amount)}, not spending`,
+        a11y: `${title}, transfer, ${inrSpoken(t.amount)}, not spending`,
       };
     case 'split':
       return {

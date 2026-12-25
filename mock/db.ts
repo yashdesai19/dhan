@@ -44,8 +44,6 @@ export interface DbState {
   insights: Insights;
   devices: Device[];
   recentSearches: string[];
-  /** Chip order on the entry screens (spec §9.4). */
-  chipOrder: { expense: string[]; income: string[] };
 }
 
 function fromSeed(): DbState {
@@ -71,7 +69,6 @@ function fromSeed(): DbState {
     insights: seed.insights,
     devices: seed.devices,
     recentSearches: seed.recentSearches,
-    chipOrder: { expense: seed.expenseChipOrder, income: seed.incomeChipOrder },
   });
 }
 

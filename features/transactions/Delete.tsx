@@ -7,13 +7,14 @@ import { undo } from '@/data/queries/actions';
 import { useMoneyData, useToday } from '@/features/shared/hooks';
 import { useReturnTo } from '@/features/shared/nav';
 import { useToastStore } from '@/store/ui';
-import { weekdayDayMonth } from '@/utils/dates';
+import { dayLabel, monthOf } from '@/utils/dates';
+import { transactionTitle } from '@/utils/describe';
 import { inr } from '@/utils/format';
 import { categoryTotals } from '@/utils/summary';
 
 function Body() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { month } = useToday();
+  const { today, month } = useToday();
   const money = useMoneyData('all');
   const del = useDeleteTransaction();
   const show = useToastStore((s) => s.show);
@@ -23,14 +24,15 @@ function Body() {
   const t = money.transactions.find((x) => x.id === id);
   if (!t) return null;
   const cat = money.categories.find((c) => c.id === t.categoryId);
-  const kind = t.type === 'income' ? 'income' : 'expense';
+  const kind = t.type === 'income' || t.type === 'transfer' ? t.type : 'expense';
   const after =
-    t.type === 'expense' && t.categoryId
+    t.type === 'expense' && t.categoryId && monthOf(t.date) === month
       ? (categoryTotals(money.transactions, month)[t.categoryId] ?? 0) - t.amount
       : null;
   const body =
-    `${t.title} · ${inr(t.amount)} · ${weekdayDayMonth(t.date)}.` +
-    (after !== null && cat ? ` Your ${cat.short} spending goes back to ${inr(after)} this month.` : '');
+    `${transactionTitle(t, money.accounts)} · ${inr(t.amount)} · ${dayLabel(t.date, today)}.` +
+    (after !== null && cat ? ` Your ${cat.short} spending goes back to ${inr(after)} this month.` : '') +
+    (t.type === 'transfer' ? ' Both balances go back to what they were before it.' : '');
 
   return (
     <ConfirmSheet
@@ -46,12 +48,12 @@ function Body() {
             close(() => {
               returnTo('/activity');
               show({
-                message: `${kind === 'income' ? 'Income' : 'Expense'} deleted`,
+                message: `${{ expense: 'Expense', income: 'Income', transfer: 'Transfer' }[kind]} deleted`,
                 actionLabel: 'Undo',
                 onAction: () => {
                   void undo
                     .deletedTransaction(qc, removed)
-                    .then(() => router.push(`/transactions/${removed.id}`));
+                    .then((restored) => router.push(`/transactions/${restored.id}`));
                 },
               });
             });

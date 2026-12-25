@@ -18,14 +18,14 @@ import {
 } from '@/components';
 import { useTopPadding } from '@/components/navigation/Screen';
 import { useMoneyData, useToday } from '@/features/shared/hooks';
-import { useFiltersStore, applyFilters, defaultFilters, type QuickFilter } from '@/store/filters';
+import { useFiltersStore, applyFilters, defaultFilters, inRange, type QuickFilter } from '@/store/filters';
 import { useHighlightStore } from '@/store/ui';
 import { iconSize, layout, radius, space, useColors } from '@/theme';
 import type { Transaction } from '@/types/domain';
 import { dayHeading, monthYear } from '@/utils/dates';
 import { describeTransaction, type TxView } from '@/utils/describe';
 import { inr } from '@/utils/format';
-import { groupByDay, monthTotals } from '@/utils/summary';
+import { groupByDay, totalsOf } from '@/utils/summary';
 
 const QUICK: QuickFilter[] = ['All', 'Expenses', 'Income', 'Transfers', 'Splits'];
 
@@ -86,16 +86,16 @@ export function ActivityScreen() {
     const list = applyFilters(money.transactions, filters, today);
     const groups = groupByDay(list);
     return {
-      totals: monthTotals(money.transactions, month),
+      totals: totalsOf(inRange(money.transactions, filters.range, today)),
       sections: groups.map<Section>((g) => ({
         title: dayHeading(g.date, today),
         data: g.items.map((t) => ({
           t,
-          v: describeTransaction(t, money.categories, money.accounts, { today }),
+          v: describeTransaction(t, money.categories, money.allAccounts, { today }),
         })),
       })),
     };
-  }, [money.transactions, money.categories, money.accounts, filters, today, month]);
+  }, [money.transactions, money.categories, money.allAccounts, filters, today]);
 
   const open = useCallback((id: string) => router.push(`/transactions/${id}`), [router]);
 
@@ -202,7 +202,7 @@ export function ActivityScreen() {
         ListEmptyComponent={
           <EmptyState
             icon="search"
-            title="Nothing here this month"
+            title={filters.range === 'This month' ? 'Nothing here this month' : 'Nothing here'}
             body="No transactions match this filter. Try another month or clear the filter."
           >
             <Button

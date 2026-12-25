@@ -120,19 +120,6 @@ export const categories: Category[] = [
   { id: 'other-in', name: 'Other', short: 'Other', icon: 'coin', kind: 'income' },
 ];
 
-/** Chip order for Add expense (canvas): Food, Transport, Shopping, Bills, Health, Fun. */
-export const expenseChipOrder = ['food', 'transport', 'shopping', 'bills', 'health', 'fun'];
-/** Chip order for Add income (canvas). */
-export const incomeChipOrder = [
-  'salary',
-  'freelancing',
-  'business',
-  'gift-in',
-  'cashback',
-  'interest',
-  'other-in',
-];
-
 let n = 0;
 const tx = (t: Omit<Transaction, 'id' | 'repeats'> & { repeats?: Transaction['repeats'] }): Transaction => ({
   id: `t${String(++n).padStart(3, '0')}`,

@@ -1,7 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from 'react';
-import { BackHandler, StyleSheet, View } from 'react-native';
+import {
+  BackHandler,
+  Platform,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+  type TextInputProps,
+} from 'react-native';
 import BottomSheet, {
   BottomSheetBackdrop,
+  BottomSheetScrollView,
+  BottomSheetTextInput,
   BottomSheetView,
   type BottomSheetBackdropProps,
 } from '@gorhom/bottom-sheet';
@@ -10,6 +19,7 @@ import { useRouter } from 'expo-router';
 
 import { Icon, type IconName } from '@/components/icons/Icon';
 import { Button, IconButton } from '@/components/ui/Button';
+import { RenderInput, renderPlainInput } from '@/components/ui/Inputs';
 import { Text } from '@/components/ui/Text';
 import { haptics } from '@/hooks/feedback';
 import { layout, radius, size, space, useColors, type ColorName } from '@/theme';
@@ -22,6 +32,13 @@ interface SheetApi {
 const SheetContext = createContext<SheetApi>({ close: (then) => then?.() });
 export const useSheet = () => useContext(SheetContext);
 
+/**
+ * The sheet library's own input, which lifts the sheet above the keyboard. It breaks in a browser,
+ * which moves a field into view by itself.
+ */
+const renderSheetInput =
+  Platform.OS === 'web' ? renderPlainInput : (props: TextInputProps) => <BottomSheetTextInput {...props} />;
+
 interface SheetProps {
   children: ReactNode;
   title?: string;
@@ -29,16 +46,21 @@ interface SheetProps {
   label: string;
   /** Replaces the close button in the title row (Filters shows Reset). */
   headerRight?: ReactNode;
+  /** For content that can be taller than the screen: it scrolls inside the sheet. */
+  scroll?: boolean;
+  /** For a sheet shown with SheetOver: called when it is down. Without this it is a route. */
+  onClosed?: () => void;
 }
 
 /**
- * Bottom sheet route body (spec §3, §9): radius 28 top corners, 40 × 5 handle, scrim behind.
- * Closes on scrim tap, swipe down and Android back; closing pops the route.
+ * Bottom sheet (spec §3, §9): radius 28 top corners, 40 × 5 handle, scrim behind. Closes on scrim
+ * tap, swipe down and Android back. As the body of a route, closing pops it.
  */
-export function Sheet({ children, title, label, headerRight }: SheetProps) {
+export function Sheet({ children, title, label, headerRight, scroll, onClosed }: SheetProps) {
   const c = useColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const ref = useRef<BottomSheet>(null);
   const after = useRef<(() => void) | null>(null);
 
@@ -50,9 +72,10 @@ export function Sheet({ children, title, label, headerRight }: SheetProps) {
   const onClose = useCallback(() => {
     const next = after.current;
     after.current = null;
-    if (router.canGoBack()) router.back();
+    if (onClosed) onClosed();
+    else if (router.canGoBack()) router.back();
     next?.();
-  }, [router]);
+  }, [router, onClosed]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -77,6 +100,21 @@ export function Sheet({ children, title, label, headerRight }: SheetProps) {
     [c.scrim],
   );
 
+  const pad = { paddingBottom: Math.max(insets.bottom, layout.sheetPad.bottom) };
+  const content = (
+    <>
+      {title ? (
+        <View style={styles.header}>
+          <Text variant="sheetTitle" accessibilityRole="header" style={styles.grow}>
+            {title}
+          </Text>
+          {headerRight ?? <IconButton icon="close" accessibilityLabel="Close" onPress={() => close()} />}
+        </View>
+      ) : null}
+      {children}
+    </>
+  );
+
   return (
     <SheetContext.Provider value={{ close }}>
       <View style={StyleSheet.absoluteFill}>
@@ -84,6 +122,7 @@ export function Sheet({ children, title, label, headerRight }: SheetProps) {
           ref={ref}
           index={0}
           enableDynamicSizing
+          maxDynamicContentSize={scroll ? Math.round(height * 0.85) : undefined}
           enablePanDownToClose
           onClose={onClose}
           backdropComponent={renderBackdrop}
@@ -100,29 +139,50 @@ export function Sheet({ children, title, label, headerRight }: SheetProps) {
           handleStyle={{ paddingTop: layout.sheetPad.top }}
           keyboardBehavior="interactive"
           keyboardBlurBehavior="restore"
-          android_keyboardInputMode="adjustResize"
+          // The app draws edge to edge, so Android does not shrink the window for the keyboard
+          android_keyboardInputMode="adjustPan"
           accessible={false}
         >
-          <BottomSheetView
-            accessibilityViewIsModal
-            accessibilityLabel={label}
-            style={[styles.body, { paddingBottom: Math.max(insets.bottom, layout.sheetPad.bottom) }]}
-          >
-            {title ? (
-              <View style={styles.header}>
-                <Text variant="sheetTitle" accessibilityRole="header" style={styles.grow}>
-                  {title}
-                </Text>
-                {headerRight ?? (
-                  <IconButton icon="close" accessibilityLabel="Close" onPress={() => close()} />
-                )}
-              </View>
-            ) : null}
-            {children}
-          </BottomSheetView>
+          <RenderInput.Provider value={renderSheetInput}>
+            {scroll ? (
+              <BottomSheetScrollView
+                accessibilityViewIsModal
+                accessibilityLabel={label}
+                contentContainerStyle={[styles.body, pad]}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+              >
+                {content}
+              </BottomSheetScrollView>
+            ) : (
+              <BottomSheetView accessibilityViewIsModal accessibilityLabel={label} style={[styles.body, pad]}>
+                {content}
+              </BottomSheetView>
+            )}
+          </RenderInput.Provider>
         </BottomSheet>
       </View>
     </SheetContext.Provider>
+  );
+}
+
+/**
+ * A screen with a sheet over it, for picking something without leaving the screen. `sheet` is the
+ * open one, or nothing. While it is open, screen readers stay out of the screen behind.
+ */
+export function SheetOver({ sheet, children }: { sheet: ReactNode; children: ReactNode }) {
+  const open = !!sheet;
+  return (
+    <View style={styles.grow}>
+      <View
+        style={styles.grow}
+        accessibilityElementsHidden={open}
+        importantForAccessibility={open ? 'no-hide-descendants' : 'auto'}
+      >
+        {children}
+      </View>
+      {sheet}
+    </View>
   );
 }
 
@@ -172,7 +232,12 @@ export function ConfirmSheet({
         </Text>
       </View>
       {children}
-      <Button label={confirmLabel} kind="danger" onPress={onConfirm} loading={loading} />
+      <Button
+        label={confirmLabel}
+        kind={tone === 'danger' ? 'danger' : 'primary'}
+        onPress={onConfirm}
+        loading={loading}
+      />
       <Button label={cancelLabel} kind="secondary" onPress={() => close()} />
     </>
   );

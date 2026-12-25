@@ -17,36 +17,21 @@ import {
   Text,
   TopBar,
   Touchable,
-  type IconName,
 } from '@/components';
-import { useMoneyData } from '@/features/shared/hooks';
+import { useActiveBook, useMoneyData } from '@/features/shared/hooks';
 import { iconSize, radius, space, useColors, type ColorName } from '@/theme';
 import type { Account } from '@/types/domain';
-import { dayMonth } from '@/utils/dates';
+import { ALL_BOOKS_ID } from '@/utils/books';
+import { bookOf } from '@/utils/categories';
 import { inr, percent, plural } from '@/utils/format';
 import { netBalance } from '@/utils/summary';
-
-export const ACCOUNT_ICON: Record<Account['type'], IconName> = {
-  bank: 'bank',
-  savings: 'coin',
-  cash: 'cash',
-  wallet: 'wallet',
-  credit: 'card',
-  custom: 'tag',
-};
-
-export function accountSubtitle(a: Account): string {
-  if (a.type === 'credit')
-    return [a.dueDate ? `Due ${dayMonth(a.dueDate)}` : '', `limit ${inr(a.creditLimit ?? 0)}`]
-      .filter(Boolean)
-      .join(' · ');
-  return a.last4 ? `${a.subtitle} · ending ${a.last4}` : a.subtitle;
-}
+import { ACCOUNT_ICON, accountSubtitle } from './describe';
 
 export function AccountsScreen() {
   const c = useColors();
   const router = useRouter();
   const { accounts, loading } = useMoneyData();
+  const { id: bookId, books } = useActiveBook();
   const [showArchived, setShowArchived] = useState(false);
 
   const view = useMemo(() => {
@@ -74,16 +59,22 @@ export function AccountsScreen() {
       positive,
       bankShare: percent(positive - cashTotal, positive),
       cashShare: percent(cashTotal, positive),
-      archived: accounts.filter((a) => a.archived),
+      // A closed book's accounts come back with the book, not one by one
+      archived: accounts.filter((a) => a.archived && !a.inClosedBook),
     };
   }, [accounts]);
 
+  /** With every book on show, a row also says which one the account is in. */
+  const subtitle = (a: Account) => {
+    const book = bookId === ALL_BOOKS_ID ? books.find((b) => b.id === bookOf(a))?.name : undefined;
+    return [book, accountSubtitle(a)].filter(Boolean).join(' · ');
+  };
   const row = (a: Account) => (
     <ListRow
       key={a.id}
       leading={<IconTile icon={ACCOUNT_ICON[a.type]} tone={a.type === 'credit' ? 'expense' : 'neutral'} />}
       title={a.name}
-      subtitle={accountSubtitle(a)}
+      subtitle={subtitle(a)}
       trailing={<RowAmount value={inr(a.balance)} color={a.balance < 0 ? 'expense' : 'ink'} />}
       chevron
       onPress={() => router.push(`/accounts/${a.id}`)}
@@ -141,7 +132,9 @@ export function AccountsScreen() {
           <SectionLabel>Credit</SectionLabel>
           <ListCard>
             {view.credit.map((a) => {
-              const used = percent(Math.max(0, -a.balance), a.creditLimit ?? 1);
+              // Nothing to measure against until the card has a limit
+              if (!a.creditLimit) return row(a);
+              const used = percent(Math.max(0, -a.balance), a.creditLimit);
               return (
                 <View key={a.id} style={styles.creditRow}>
                   {row(a)}
@@ -181,6 +174,8 @@ export function AccountsScreen() {
                   title={a.name}
                   subtitle="Archived · not in totals"
                   trailing={<RowAmount value={inr(a.balance)} color="muted" />}
+                  chevron
+                  onPress={() => router.push(`/accounts/${a.id}`)}
                 />
               ))}
             </ListCard>

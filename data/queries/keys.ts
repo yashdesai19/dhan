@@ -19,7 +19,6 @@ export const qk = {
   insights: ['insights'],
   devices: ['devices'],
   recentSearches: ['recentSearches'],
-  chipOrder: ['chipOrder'],
 } as const;
 
 export type QueryKeyName = keyof typeof qk;

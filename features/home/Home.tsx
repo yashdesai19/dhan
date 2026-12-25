@@ -39,7 +39,7 @@ import { useHighlightStore } from '@/store/ui';
 import { iconSize, radius, size, space, useColors, type ColorName } from '@/theme';
 import { PERSONAL_BOOK_ID } from '@/utils/books';
 import { budgetStatus } from '@/utils/budget';
-import { dayMonth, monthName, monthOf } from '@/utils/dates';
+import { dayMonth, fullDate, monthName } from '@/utils/dates';
 import { describeTransaction } from '@/utils/describe';
 import { inr, plural } from '@/utils/format';
 import { FEATURES } from '@/utils/features';
@@ -380,11 +380,10 @@ export function HomeScreen() {
           </Text>
         ) : (
           recent.map((t) => {
-            const v = describeTransaction(t, money.categories, money.accounts, { today });
+            const v = describeTransaction(t, money.categories, money.allAccounts, { today });
+            const day = t.date.slice(0, 4) === today.slice(0, 4) ? dayMonth(t.date) : fullDate(t.date);
             const sub =
-              t.date !== today && monthOf(t.date) === month && t.type !== 'split'
-                ? { ...v, subtitle: `${v.subtitle} · ${dayMonth(t.date)}` }
-                : v;
+              t.date !== today && t.type !== 'split' ? { ...v, subtitle: `${v.subtitle} · ${day}` } : v;
             return (
               <TransactionRow
                 key={t.id}

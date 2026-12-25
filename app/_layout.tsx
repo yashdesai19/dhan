@@ -33,6 +33,8 @@ const queryPersister = createAsyncStoragePersister({
   storage: Platform.OS === 'web' ? window.sessionStorage : AsyncStorage,
   key: 'dhan-query-cache',
 });
+/** Change this when the saved data changes shape: a copy from an older version is then left out. */
+const CACHE_VERSION = 'books-1';
 
 function ThemedStack() {
   const { scheme, colors } = useTheme();
@@ -81,7 +83,7 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <PersistQueryClientProvider
           client={queryClient}
-          persistOptions={{ persister: queryPersister, maxAge: PERSIST_MAX_AGE_MS }}
+          persistOptions={{ persister: queryPersister, maxAge: PERSIST_MAX_AGE_MS, buster: CACHE_VERSION }}
         >
           <ThemeProvider>
             <BottomSheetModalProvider>

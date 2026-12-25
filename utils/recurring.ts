@@ -1,8 +1,20 @@
 // Recurring payments (spec §6: October outgoing ₹14,391 across 9 payments; subscriptions ₹2,692 a month).
-import type { MonthKey, Recurring, Rupees } from '@/types/domain';
-import { addDays, monthOf } from './dates';
+import type { ISODate, MonthKey, Recurring, Rupees } from '@/types/domain';
+import { addDays, daysInMonth, monthOf, shiftMonth } from './dates';
 
 export const LIST_SUBSCRIPTION_FROM = 1000;
+
+/**
+ * When an entry made on `date` next repeats: the same day of a later month, after today, so an old
+ * entry doesn't bring a pile of past ones. A month without that day uses its last day.
+ */
+export function firstRepeat(date: ISODate, today: ISODate): ISODate {
+  const day = Number(date.slice(8, 10));
+  for (let month = shiftMonth(monthOf(date), 1); ; month = shiftMonth(month, 1)) {
+    const next = `${month}-${String(Math.min(day, daysInMonth(month))).padStart(2, '0')}`;
+    if (next > today) return next;
+  }
+}
 
 export function outgoingInMonth(items: readonly Recurring[], month: MonthKey) {
   const list = items.filter((r) => r.kind !== 'income' && monthOf(r.nextDate) === month);

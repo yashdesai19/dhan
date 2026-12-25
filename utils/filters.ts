@@ -3,7 +3,7 @@ import type { ID, Transaction, TxType } from '@/types/domain';
 import { monthOf, shiftMonth } from './dates';
 
 export type QuickFilter = 'All' | 'Expenses' | 'Income' | 'Transfers' | 'Splits';
-export type DateRange = 'This month' | 'Last month' | '3 months' | 'Custom';
+export type DateRange = 'This month' | 'Last month' | '3 months' | 'All time';
 
 export interface TxFilters {
   quick: QuickFilter;
@@ -33,26 +33,30 @@ const QUICK: Record<QuickFilter, TxType | null> = {
   Splits: 'split',
 };
 
+export function inRange(txs: readonly Transaction[], range: DateRange, today: string): Transaction[] {
+  const month = monthOf(today);
+  if (range === 'All time') return [...txs];
+  const months =
+    range === 'This month'
+      ? [month]
+      : range === 'Last month'
+        ? [shiftMonth(month, -1)]
+        : [month, shiftMonth(month, -1), shiftMonth(month, -2)];
+  return txs.filter((t) => months.includes(monthOf(t.date)));
+}
+
 /** Applies the sheet filters and the quick chip to a list (pure, used by Activity and Filters). */
 export function applyFilters(txs: readonly Transaction[], f: TxFilters, today: string): Transaction[] {
-  const month = monthOf(today);
-  const months =
-    f.range === 'This month'
-      ? [month]
-      : f.range === 'Last month'
-        ? [shiftMonth(month, -1)]
-        : f.range === '3 months'
-          ? [month, shiftMonth(month, -1), shiftMonth(month, -2)]
-          : null;
   const quick = QUICK[f.quick];
   const min = f.min ? Number(f.min.replace(/[^\d]/g, '')) : null;
   const max = f.max ? Number(f.max.replace(/[^\d]/g, '')) : null;
-  return txs.filter((t) => {
-    if (months && !months.includes(monthOf(t.date))) return false;
+  return inRange(txs, f.range, today).filter((t) => {
     if (quick && t.type !== quick) return false;
     if (f.types.length && !f.types.includes(t.type)) return false;
     if (f.categoryIds.length && !(t.categoryId && f.categoryIds.includes(t.categoryId))) return false;
-    if (f.accountIds.length && !(t.accountId && f.accountIds.includes(t.accountId))) return false;
+    // A transfer belongs to both of its accounts
+    if (f.accountIds.length && ![t.accountId, t.toAccountId].some((id) => id && f.accountIds.includes(id)))
+      return false;
     if (min !== null && t.amount < min) return false;
     if (max !== null && t.amount > max) return false;
     return true;

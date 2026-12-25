@@ -105,7 +105,8 @@ export function ChipGroup<T extends string>({
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
-      style={{ marginHorizontal: -bleed }}
+      // A ScrollView would otherwise stretch over any spare height, or give up its own when short of it
+      style={{ marginHorizontal: -bleed, flexGrow: 0, flexShrink: 0 }}
       contentContainerStyle={[styles.row, { paddingHorizontal: bleed }]}
       keyboardShouldPersistTaps="handled"
     >

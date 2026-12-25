@@ -30,11 +30,17 @@ export interface Account {
   last4?: string;
   balance: Rupees;
   creditLimit?: Rupees;
+  /** Next bill date, worked out from dueDay. */
   dueDate?: ISODate;
+  /** Day of the month a card's bill is due, 1-31. */
+  dueDay?: number;
   includeInTotal: boolean;
+  /** Put away by the user, or part of a closed book: out of every list and total. */
   archived: boolean;
   /** Empty means the Personal book. */
   bookId?: ID;
+  /** Its book is closed, so it comes back when the book is opened again. */
+  inClosedBook?: boolean;
 }
 
 export type BookKind = 'personal' | 'business';
@@ -44,6 +50,8 @@ export interface Book {
   id: ID;
   name: string;
   kind: BookKind;
+  /** Closed by the user: kept with everything in it, but hidden until it is opened again. */
+  closed?: boolean;
 }
 
 export type CategoryKind = 'expense' | 'income';
@@ -57,6 +65,12 @@ export interface Category {
   icon: IconName;
   kind: CategoryKind;
   chartToken?: ChartToken;
+  /** The book it belongs to; empty means Personal. */
+  bookId?: ID;
+  /** No longer offered for new entries. Kept so older entries still show its name. */
+  removed?: boolean;
+  /** Provided by DHAN to everyone, so the user can't change it. */
+  shared?: boolean;
 }
 
 export type TxType = 'expense' | 'income' | 'transfer' | 'split';
@@ -165,6 +179,8 @@ export interface Recurring {
   categoryId: ID;
   accountId: ID;
   nextDate: ISODate;
+  /** Its entry is added by itself on the day; without this it is only a reminder. */
+  auto?: boolean;
   note?: string;
   emi?: { paid: number; total: number; remaining: Rupees };
   letter?: string;

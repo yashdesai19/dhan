@@ -24,23 +24,28 @@ import type {
   User,
 } from '@/types/domain';
 import { aiResponses as SUGGESTED_QUESTIONS } from '@/mock/seed';
-import { BUSINESS_CATEGORIES, PERSONAL_BOOK_ID, scopeToBook } from '@/utils/books';
+import { PERSONAL_BOOK_ID, scopeToBook } from '@/utils/books';
+import { categoryKey, standardCategory } from '@/utils/categories';
 import { shiftMonth } from '@/utils/dates';
 import { inr } from '@/utils/format';
 import { netWorth } from '@/utils/netWorth';
-import { isLoanType, type NewHolding, type NewRecurring } from '@/data/repositories/mock';
+import {
+  isLoanType,
+  type CategoryPatch,
+  type NewCategory,
+  type NewHolding,
+  type NewRecurring,
+  type RecurringPatch,
+} from '@/data/repositories/mock';
 import { ApiError, api } from './client';
 import {
-  EXPENSE_CHIP_ORDER,
-  INCOME_CHIP_ORDER,
-  STANDARD_CATEGORIES,
-  categoryKey,
   fromAccount,
   fromMe,
   istToday,
   localParts,
   toAccount,
   toAsset,
+  toBook,
   toCategory,
   toGoal,
   toGroup,
@@ -51,6 +56,7 @@ import {
   toSettlement,
   toTransaction,
   toUser,
+  type AccountInput,
   type WireAccount,
   type WireAsset,
   type WireBook,
@@ -71,7 +77,6 @@ import { tokens } from './tokens';
 
 // ---------------------------------------------------------------- per-session state
 
-let provisioning: Promise<void> | null = null;
 let conversationId: string | null = null;
 let recentSearches: string[] = [];
 let failedLogins = 0;
@@ -79,7 +84,6 @@ const MAX_LOGIN_ATTEMPTS = 5; // backend: 5 wrong passwords, then a 15-minute pa
 
 /** Forget everything tied to the previous user. */
 function resetSessionState(): void {
-  provisioning = null;
   conversationId = null;
   recentSearches = [];
 }
@@ -101,46 +105,18 @@ async function startSession(body: { access_token: string; refresh_token: string;
 // ---------------------------------------------------------------- reads
 
 /**
- * Creates the app's standard categories the user doesn't have yet. Several screens load
- * categories at once on first launch; they all share this one run so nothing is created twice.
+ * Every category the user has or had: removed ones stay in the list, marked, because older entries
+ * still show their names. Sign-up and creating a book add the starting ones on the server.
  */
-function provisionCategories(): Promise<void> {
-  provisioning ??= (async () => {
-    const wire = await api.get<WireCategory[]>('/categories');
-    const owned = new Set(wire.filter((c) => c.user_id).map((c) => categoryKey(c.name, c.category_type)));
-    // All at once: one by one, a new user's first launch waited on each round trip in turn
-    await Promise.all(
-      STANDARD_CATEGORIES.filter((x) => !owned.has(categoryKey(x.name, x.kind))).map(async (c) => {
-        try {
-          await api.post('/categories', { name: c.name, category_type: c.kind, icon: c.icon });
-        } catch (e) {
-          // A same-named category already covers it
-          if (!(e instanceof ApiError) || e.code !== 'invalid') throw e;
-        }
-      }),
-    );
-  })().catch((e: unknown) => {
-    provisioning = null; // try again next time
-    throw e;
-  });
-  return provisioning;
-}
-
 async function fetchCategories(): Promise<Category[]> {
-  await provisionCategories();
-  const wire = await api.get<WireCategory[]>('/categories');
-  // The user's own first, then shared ones not duplicating a name
-  const seen = new Set<string>();
-  const ordered = [...wire.filter((c) => c.user_id), ...wire.filter((c) => !c.user_id)];
-  return ordered
-    .filter((c) => c.is_active !== false)
-    .filter((c) => {
-      const key = categoryKey(c.name, c.category_type);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .map(toCategory);
+  const all = (await api.get<WireCategory[]>('/categories')).map(toCategory);
+  const own = all.filter((c) => !c.shared);
+  const owned = new Set(own.map((c) => categoryKey(c.name, c.kind)));
+  // A shared category repeats one the user has. If they renamed or removed theirs, the shared twin
+  // must not take its place, so it is only offered to someone with no categories of their own.
+  const repeats = (c: Category) =>
+    owned.has(categoryKey(c.name, c.kind)) || (own.length > 0 && !!standardCategory(c.name, c.kind));
+  return [...own, ...all.filter((c) => c.shared).map((c) => (repeats(c) ? { ...c, removed: true } : c))];
 }
 
 async function fetchAccounts(): Promise<Account[]> {
@@ -348,20 +324,12 @@ async function buildInsights(): Promise<Insights | null> {
   };
 }
 
-async function fetchChipOrder(): Promise<{ expense: string[]; income: string[] }> {
-  const categories = await fetchCategories();
-  const idFor = (name: string, kind: string) =>
-    categories.find((c) => c.kind === kind && c.name.toLowerCase() === name.toLowerCase())?.id;
-  const pick = (names: string[], kind: string) =>
-    names.map((n) => idFor(n, kind)).filter((id): id is string => !!id);
-  return { expense: pick(EXPENSE_CHIP_ORDER, 'expense'), income: pick(INCOME_CHIP_ORDER, 'income') };
-}
-
 export const readRepo = {
   user: async (): Promise<User> => toUser(await api.get<WireUser>('/auth/me')),
   accounts: fetchAccounts,
+  /** Closed books too: the Books screen lists them so they can be opened again. */
   books: async (): Promise<Book[]> =>
-    (await api.get<WireBook[]>('/books')).map((b) => ({ id: b.id, name: b.name, kind: 'business' })),
+    (await api.get<WireBook[]>('/books?include_archived=true')).map(toBook),
   categories: fetchCategories,
   transactions: fetchTransactions,
   budgets: fetchBudgets,
@@ -394,7 +362,6 @@ export const readRepo = {
     { id: 'this', name: 'This device', lastUsed: 'This device', current: true },
   ],
   recentSearches: async () => recentSearches,
-  chipOrder: fetchChipOrder,
 };
 
 // ---------------------------------------------------------------- transactions
@@ -437,7 +404,8 @@ async function addEntry(type: 'expense' | 'income', e: NewEntry): Promise<Transa
   return created(
     await api.post<WireTransaction>('/transactions', {
       account_id: validAccount.id,
-      category_id: e.categoryId || null,
+      // One the server doesn't have (from an old copy on the phone) must not lose the entry
+      category_id: category?.id ?? null,
       amount: String(e.amount),
       type,
       description: e.title?.trim() || category?.short || (type === 'income' ? 'Income' : 'Expense'),
@@ -473,13 +441,15 @@ export const transactionsRepo = {
     );
   },
 
-  update: async (id: ID, patch: Partial<Omit<Transaction, 'id' | 'type'>>) => {
+  update: async (id: ID, patch: Partial<Omit<Transaction, 'id'>>) => {
     const before = await created(await api.get<WireTransaction>(`/transactions/${id}`));
     const body: Record<string, unknown> = {};
+    if (patch.type !== undefined) body.type = patch.type;
     if (patch.amount !== undefined) body.amount = String(patch.amount);
     if (patch.title !== undefined) body.description = patch.title;
-    if (patch.note !== undefined) body.notes = patch.note ?? '';
-    if (patch.categoryId !== undefined) body.category_id = patch.categoryId || null;
+    // Given but empty means clear it
+    if ('note' in patch) body.notes = patch.note ?? '';
+    if ('categoryId' in patch) body.category_id = patch.categoryId || null;
     if (patch.accountId !== undefined) body.account_id = patch.accountId;
     if (patch.toAccountId !== undefined) body.destination_account_id = patch.toAccountId;
     if (patch.date !== undefined || patch.time !== undefined) {
@@ -518,31 +488,10 @@ export const transactionsRepo = {
 
 // ---------------------------------------------------------------- accounts
 
-export type AccountInput = Omit<Account, 'id' | 'archived'> & { id?: ID };
-
-export const booksRepo = {
-  /** Categories first: if a step fails, retrying is harmless and no book is left without them. */
-  create: async (name: string): Promise<Book> => {
-    if (!name.trim()) throw new ApiError('Give the book a name.', 'invalid');
-    await Promise.all(
-      BUSINESS_CATEGORIES.map(async (c) => {
-        try {
-          await api.post('/categories', { name: c.name, category_type: c.kind, icon: c.icon });
-        } catch (e) {
-          // Already there from an earlier book
-          if (!(e instanceof ApiError) || e.code !== 'invalid') throw e;
-        }
-      }),
-    );
-    const wire = await api.post<WireBook>('/books', { name: name.trim() });
-    return { id: wire.id, name: wire.name, kind: 'business' };
-  },
-};
-
 export const accountsRepo = {
   upsert: async (a: AccountInput): Promise<Account> => {
     if (!a.name.trim()) throw new ApiError('Give the account a name.', 'invalid');
-    const body = { ...fromAccount(a), archived: false };
+    const body = fromAccount(a);
     const wire = a.id
       ? await api.patch<WireAccount>(`/accounts/${a.id}`, body)
       : await api.post<WireAccount>('/accounts', body);
@@ -552,6 +501,53 @@ export const accountsRepo = {
     await api.post(`/accounts/${id}/archive`);
     return id;
   },
+  restore: async (id: ID): Promise<Account> =>
+    toAccount(await api.patch<WireAccount>(`/accounts/${id}`, { archived: false }), istToday()),
+};
+
+// ---------------------------------------------------------------- books
+
+export const booksRepo = {
+  /** The server adds the cash account and the starting categories with the book. */
+  create: async (name: string): Promise<Book> => {
+    if (!name.trim()) throw new ApiError('Give the book a name.', 'invalid');
+    return toBook(await api.post<WireBook>('/books', { name: name.trim() }));
+  },
+  rename: async (id: ID, name: string): Promise<Book> => {
+    if (!name.trim()) throw new ApiError('Give the book a name.', 'invalid');
+    return toBook(await api.patch<WireBook>(`/books/${id}`, { name: name.trim() }));
+  },
+  /** Closing hides a book with its accounts and entries; opening brings all of it back. */
+  setClosed: async (id: ID, closed: boolean): Promise<Book> =>
+    toBook(await api.patch<WireBook>(`/books/${id}`, { archived: closed })),
+};
+
+// ---------------------------------------------------------------- categories
+
+export const categoriesRepo = {
+  /** Adding a name that was removed earlier brings that category back, entries and all. */
+  create: async (c: NewCategory): Promise<Category> => {
+    if (!c.name.trim()) throw new ApiError('Give the category a name.', 'invalid');
+    return toCategory(
+      await api.post<WireCategory>('/categories', {
+        name: c.name.trim(),
+        category_type: c.kind,
+        icon: c.icon,
+        // Always sent: without it the server takes this for an older version of the app
+        book_id: c.bookId === PERSONAL_BOOK_ID ? null : c.bookId,
+      }),
+    );
+  },
+  update: async (id: ID, patch: CategoryPatch): Promise<Category> => {
+    if (patch.name !== undefined && !patch.name.trim()) {
+      throw new ApiError('Give the category a name.', 'invalid');
+    }
+    return toCategory(
+      await api.patch<WireCategory>(`/categories/${id}`, { name: patch.name?.trim(), icon: patch.icon }),
+    );
+  },
+  setRemoved: async (id: ID, removed: boolean): Promise<Category> =>
+    toCategory(await api.patch<WireCategory>(`/categories/${id}`, { is_active: !removed })),
 };
 
 // ---------------------------------------------------------------- budget
@@ -678,8 +674,34 @@ export const recurringRepo = {
       account_id: r.accountId,
       frequency: 'monthly',
       next_due_date: r.nextDate,
+      ...(r.day ? { anchor_day: r.day } : {}),
+      ...(r.categoryId ? { category_id: r.categoryId } : {}),
+      ...(r.note ? { notes: r.note } : {}),
+      auto_pay: !!r.auto,
     });
     return created.id;
+  },
+  update: async (id: ID, patch: RecurringPatch): Promise<void> => {
+    if (patch.name !== undefined && !patch.name.trim()) throw new ApiError('Give it a name.', 'invalid');
+    if (patch.amount !== undefined && !(patch.amount > 0)) throw new ApiError('Enter an amount.', 'invalid');
+    await api.patch<WireRecurring>(`/recurring/${id}`, {
+      ...(patch.name !== undefined ? { title: patch.name.trim() } : {}),
+      ...(patch.amount !== undefined ? { amount: String(patch.amount) } : {}),
+      ...(patch.nextDate !== undefined ? { next_due_date: patch.nextDate } : {}),
+    });
+  },
+  remove: async (id: ID): Promise<void> => {
+    await api.del(`/recurring/${id}`);
+  },
+  bookDue: async (): Promise<number> => {
+    let booked = 0;
+    // Each call adds at most one month of each, so a phone unused for months catches up
+    for (let i = 0; i < 24; i += 1) {
+      const run = await api.post<{ executed_count: number }>('/recurring/process-due', {});
+      booked += run.executed_count;
+      if (run.executed_count === 0) break;
+    }
+    return booked;
   },
 };
 

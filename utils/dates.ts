@@ -87,6 +87,27 @@ export function weekdayDayMonth(date: ISODate): string {
   return `${DAYS.at(p.weekday) ?? ''} ${p.d} ${MONTHS.at(p.m - 1) ?? ''}`;
 }
 
+/** "Wed 30 Sep", with the year too when it isn't this one: "Tue 30 Sep 2025". */
+export function dayLabel(date: ISODate, today: ISODate): string {
+  const year = date.slice(0, 4);
+  return year === today.slice(0, 4) ? weekdayDayMonth(date) : `${weekdayDayMonth(date)} ${year}`;
+}
+
+/** The date of an entry being added: "Today", "Yesterday" or the day itself. */
+export function dateLabel(date: ISODate | undefined, today: ISODate): string {
+  if (!date || date === today) return 'Today';
+  return date === addDays(today, -1) ? 'Yesterday' : dayLabel(date, today);
+}
+
+/** A month as calendar rows, Sunday first; null outside the month. */
+export function monthRows(month: MonthKey): (ISODate | null)[][] {
+  const blanks = parts(`${month}-01`).weekday;
+  const cells: (ISODate | null)[] = Array.from({ length: blanks }, () => null);
+  for (let d = 1; d <= daysInMonth(month); d += 1) cells.push(`${month}-${String(d).padStart(2, '0')}`);
+  while (cells.length % 7) cells.push(null);
+  return Array.from({ length: cells.length / 7 }, (_, i) => cells.slice(i * 7, i * 7 + 7));
+}
+
 /** "31 Mar 2027" */
 export function fullDate(date: ISODate): string {
   const p = parts(date);
@@ -99,11 +120,9 @@ export function monthShortYear(date: ISODate): string {
   return `${MONTHS.at(p.m - 1) ?? ''} ${p.y}`;
 }
 
-/** Day-group heading on Activity: "Today · Wed 30 Sep", "Yesterday · …", or "Mon 28 Sep". */
+/** Day-group heading on Activity: "Today · Wed 30 Sep" or "Mon 28 Sep". */
 export function dayHeading(date: ISODate, today: ISODate): string {
-  const diff = daysBetween(date, today);
-  if (diff === 0) return `Today · ${weekdayDayMonth(date)}`;
-  return weekdayDayMonth(date);
+  return date === today ? `Today · ${weekdayDayMonth(date)}` : dayLabel(date, today);
 }
 
 /** Relative label for upcoming items: "Today", "Tomorrow", or "in 5 days". */

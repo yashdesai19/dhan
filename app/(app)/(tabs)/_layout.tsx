@@ -1,10 +1,12 @@
 import { Tabs } from 'expo-router';
 
 import { TabBar } from '@/components';
+import { useBookDue } from '@/features/recurring/useBookDue';
 import { useColors } from '@/theme';
 
 export default function TabsLayout() {
   const c = useColors();
+  useBookDue();
   return (
     <Tabs
       tabBar={(props) => <TabBar {...props} />}

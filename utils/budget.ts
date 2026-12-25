@@ -108,9 +108,26 @@ export function threeMonthAverage(
   return Math.round(rows.reduce((s, r) => s + r.spent, 0) / rows.length);
 }
 
+/** The categories to budget first: the ones with the largest 3-month average. */
+export function topByAverage(
+  history: readonly MonthHistory[],
+  txs: readonly Transaction[],
+  categoryIds: readonly ID[],
+  month: MonthKey,
+  n = 4,
+): ID[] {
+  return categoryIds
+    .map((id) => ({ id, avg: threeMonthAverage(history, txs, id, month) }))
+    .filter((x) => x.avg > 0)
+    .sort((a, b) => b.avg - a.avg)
+    .slice(0, n)
+    .map((x) => x.id);
+}
+
 /**
  * Budget suggestion (Budget empty state): 3-month average of the budgeted categories plus
- * 10% breathing room, rounded to the nearest ₹1,000, split by each category's average.
+ * 10% breathing room, rounded to the nearest ₹1,000, split by each category's average. The largest
+ * takes what rounding leaves over; one too small for a limit of its own is left out.
  */
 export function suggestBudget(
   history: readonly MonthHistory[],
@@ -122,12 +139,15 @@ export function suggestBudget(
   const base = avgs.reduce((s, a) => s + a.avg, 0);
   const total = Math.round((base * 1.1) / 1000) * 1000;
   const split: Record<ID, Rupees> = {};
-  let assigned = 0;
-  avgs.forEach((a, i) => {
-    const v =
-      i === avgs.length - 1 ? total - assigned : Math.round((total * (a.avg / (base || 1))) / 100) * 100;
+  const [largest, ...rest] = [...avgs].sort((a, b) => b.avg - a.avg);
+  if (!largest || total === 0) return { total, split };
+  let left = total;
+  for (const a of rest) {
+    const v = Math.round((total * (a.avg / base)) / 100) * 100;
+    if (v === 0) continue;
     split[a.id] = v;
-    assigned += v;
-  });
+    left -= v;
+  }
+  split[largest.id] = left;
   return { total, split };
 }

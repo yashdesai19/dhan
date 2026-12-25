@@ -1,6 +1,8 @@
 // Mock repositories (spec §13, step 2): the in-memory demo data used by tests and when no API
 // address is configured. data/api/repositories.ts implements the same exports against FastAPI;
 // data/repositories/index.ts picks one. Screens only use the hooks in data/queries.
+import type { IconName } from '@/components/icons/paths';
+import { nextDueDate, type AccountInput } from '@/data/api/mappers';
 import { db, type DbState } from '@/mock/db';
 import { today } from '@/mock/clock';
 import type {
@@ -11,6 +13,7 @@ import type {
   Category,
   Insights,
   CategoryBudget,
+  CategoryKind,
   Goal,
   GoalContribution,
   GroupExpense,
@@ -25,29 +28,54 @@ import type {
   Transaction,
   User,
 } from '@/types/domain';
-import { BUSINESS_CATEGORIES } from '@/utils/books';
+import { BUSINESS_CATEGORIES, PERSONAL_BOOK_ID, bookOf, shortLabel } from '@/utils/categories';
 import { applyEffects, balanceEffects } from '@/utils/summary';
 import { MockError, simulate } from './simulate';
 
 export { MockError } from './simulate';
+export type { AccountInput } from '@/data/api/mappers';
 
 const read = <K extends keyof DbState>(key: K) => simulate(() => db.get()[key]);
+
+/** Accounts of closed books. Like the server, reads leave their entries out until they reopen. */
+function closedAccountIds(s: Readonly<DbState>): Set<ID> {
+  const closed = new Set(s.books.filter((b) => b.closed).map((b) => b.id));
+  return new Set(s.accounts.filter((a) => a.bookId && closed.has(a.bookId)).map((a) => a.id));
+}
 
 // ---------------------------------------------------------------- reads
 
 export const readRepo = {
   user: () => read('user'),
-  accounts: () => read('accounts'),
+  accounts: () =>
+    simulate(() => {
+      const s = db.get();
+      const closed = closedAccountIds(s);
+      return s.accounts.map((a) => (closed.has(a.id) ? { ...a, archived: true, inClosedBook: true } : a));
+    }),
   books: () => read('books'),
   categories: () => read('categories'),
-  transactions: () => read('transactions'),
+  transactions: () =>
+    simulate(() => {
+      const s = db.get();
+      const closed = closedAccountIds(s);
+      // A transfer stays while either end is open: it still explains that account's balance
+      return s.transactions.filter(
+        (t) => !t.accountId || !closed.has(t.accountId) || (!!t.toAccountId && !closed.has(t.toAccountId)),
+      );
+    }),
   budgets: () => read('budgets'),
   people: () => read('people'),
   groups: () => read('groups'),
   groupExpenses: () => read('groupExpenses'),
   settlements: () => read('settlements'),
   goals: () => read('goals'),
-  recurring: () => read('recurring'),
+  recurring: () =>
+    simulate(() => {
+      const s = db.get();
+      const closed = closedAccountIds(s);
+      return s.recurring.filter((r) => !closed.has(r.accountId));
+    }),
   assets: () => read('assets'),
   liabilities: () => read('liabilities'),
   history: () => simulate(() => db.get().history, { readsReports: true }),
@@ -56,7 +84,6 @@ export const readRepo = {
   insights: (): Promise<Insights | null> => read('insights'),
   devices: () => read('devices'),
   recentSearches: () => read('recentSearches'),
-  chipOrder: () => read('chipOrder'),
 };
 
 // ---------------------------------------------------------------- transactions
@@ -106,7 +133,7 @@ export const transactionsRepo = {
         title: e.title?.trim() || cat?.short || 'Expense',
         categoryId: e.categoryId,
         accountId: e.accountId,
-        amount: Math.round(e.amount),
+        amount: e.amount,
         date: e.date ?? today(),
         time: nowTime(),
         note: e.note,
@@ -124,7 +151,7 @@ export const transactionsRepo = {
         title: e.title?.trim() || cat?.short || 'Income',
         categoryId: e.categoryId,
         accountId: e.accountId,
-        amount: Math.round(e.amount),
+        amount: e.amount,
         date: e.date ?? today(),
         time: nowTime(),
         note: e.note,
@@ -145,7 +172,7 @@ export const transactionsRepo = {
         title: `${from?.name ?? 'Account'} → ${to?.name ?? 'Account'}`,
         accountId: t.fromId,
         toAccountId: t.toId,
-        amount: Math.round(t.amount),
+        amount: t.amount,
         date: t.date ?? today(),
         time: nowTime(),
         note: t.note,
@@ -153,10 +180,10 @@ export const transactionsRepo = {
       });
     }),
 
-  update: (id: ID, patch: Partial<Omit<Transaction, 'id' | 'type'>>) =>
+  update: (id: ID, patch: Partial<Omit<Transaction, 'id'>>) =>
     simulate(() => {
-      const before = removeTx(id);
-      return insertTx({ ...before, ...patch, id });
+      const next = { ...removeTx(id), ...patch, id };
+      return insertTx(next.type === 'transfer' ? next : { ...next, toAccountId: undefined });
     }),
 
   remove: (id: ID) => simulate(() => removeTx(id)),
@@ -178,43 +205,67 @@ export const transactionsRepo = {
 
 // ---------------------------------------------------------------- accounts
 
-export type AccountInput = Omit<Account, 'id' | 'archived'> & { id?: ID };
+const setAccountArchived = (id: ID, archived: boolean) =>
+  db.update((s) => ({
+    ...s,
+    accounts: s.accounts.map((a) => (a.id === id ? { ...a, archived } : a)),
+  }));
 
 export const accountsRepo = {
   upsert: (a: AccountInput) =>
     simulate(() => {
       if (!a.name.trim()) throw new MockError('Give the account a name.', 'invalid');
       const id = a.id ?? db.id('a');
-      const next: Account = { ...a, id, name: a.name.trim(), archived: false };
+      const before = db.get().accounts.find((x) => x.id === id);
+      const next: Account = {
+        ...a,
+        id,
+        name: a.name.trim(),
+        balance: a.balance ?? before?.balance ?? 0,
+        dueDate: a.dueDay ? nextDueDate(a.dueDay, today()) : undefined,
+        archived: before?.archived ?? false,
+      };
       db.update((s) => ({
         ...s,
-        accounts: s.accounts.some((x) => x.id === id)
-          ? s.accounts.map((x) => (x.id === id ? next : x))
-          : [...s.accounts, next],
+        accounts: before ? s.accounts.map((x) => (x.id === id ? next : x)) : [...s.accounts, next],
       }));
       return next;
     }),
   archive: (id: ID) =>
     simulate(() => {
-      db.update((s) => ({
-        ...s,
-        accounts: s.accounts.map((a) => (a.id === id ? { ...a, archived: true, includeInTotal: false } : a)),
-      }));
+      setAccountArchived(id, true);
       return id;
+    }),
+  restore: (id: ID) =>
+    simulate(() => {
+      setAccountArchived(id, false);
+      return db.get().accounts.find((a) => a.id === id)!;
     }),
 };
 
 // ---------------------------------------------------------------- books
 
+/** A name for a book, unless it is empty or another open book has it. */
+function freeBookName(name: string, besides?: ID): string {
+  const trimmed = name.trim();
+  if (!trimmed) throw new MockError('Give the book a name.', 'invalid');
+  const same = (b: Book) => b.id !== besides && !b.closed && b.name.toLowerCase() === trimmed.toLowerCase();
+  if (db.get().books.some(same)) throw new MockError(`A book named '${trimmed}' already exists.`, 'invalid');
+  return trimmed;
+}
+
+function changeBook(id: ID, fn: (b: Book) => Book): Book {
+  db.update((s) => ({ ...s, books: s.books.map((b) => (b.id === id ? fn(b) : b)) }));
+  const book = db.get().books.find((b) => b.id === id);
+  if (!book) throw new MockError('Book not found.', 'not_found');
+  return book;
+}
+
 export const booksRepo = {
-  /** Creates a business book, its cash account and (once) the business categories. */
+  /** Creates a business book with its cash account and its own starting categories. */
   create: (name: string) =>
     simulate(() => {
-      const trimmed = name.trim();
-      if (!trimmed) throw new MockError('Give the book a name.', 'invalid');
-      if (db.get().books.some((b) => b.name.toLowerCase() === trimmed.toLowerCase())) {
-        throw new MockError(`A book named '${trimmed}' already exists.`, 'invalid');
-      }
+      const trimmed = freeBookName(name);
       const book: Book = { id: db.id('b'), name: trimmed, kind: 'business' };
       const cash: Account = {
         id: db.id('a'),
@@ -226,18 +277,118 @@ export const booksRepo = {
         archived: false,
         bookId: book.id,
       };
-      db.update((s) => {
-        const missing = BUSINESS_CATEGORIES.filter(
-          (b) => !s.categories.some((c) => c.kind === b.kind && c.name === b.name),
-        ).map((b): Category => ({ ...b, id: db.id('c') }));
-        return {
-          ...s,
-          books: [...s.books, book],
-          accounts: [...s.accounts, cash],
-          categories: [...s.categories, ...missing],
-        };
-      });
+      const starting = BUSINESS_CATEGORIES.map((c): Category => ({ ...c, id: db.id('c'), bookId: book.id }));
+      db.update((s) => ({
+        ...s,
+        books: [...s.books, book],
+        accounts: [...s.accounts, cash],
+        categories: [...s.categories, ...starting],
+      }));
       return book;
+    }),
+  /** The cash account made with the book is named after it, so it is renamed along. */
+  rename: (id: ID, name: string) =>
+    simulate(() => {
+      const next = freeBookName(name, id);
+      const before = db.get().books.find((b) => b.id === id)?.name;
+      db.update((s) => ({
+        ...s,
+        accounts: s.accounts.map((a) =>
+          a.bookId === id && a.name === `${before} Cash` ? { ...a, name: `${next} Cash` } : a,
+        ),
+      }));
+      return changeBook(id, (b) => ({ ...b, name: next }));
+    }),
+  setClosed: (id: ID, closed: boolean) =>
+    simulate(() => {
+      const book = db.get().books.find((b) => b.id === id);
+      if (book && !closed) freeBookName(book.name, id);
+      return changeBook(id, (b) => ({ ...b, closed: closed || undefined }));
+    }),
+};
+
+// ---------------------------------------------------------------- categories
+
+export interface NewCategory {
+  name: string;
+  kind: CategoryKind;
+  icon: IconName;
+  bookId: ID;
+}
+export type CategoryPatch = Partial<Pick<NewCategory, 'name' | 'icon'>>;
+
+/** The category already using a name in that book: one still in use before a removed one. */
+function categoryNamed(name: string, kind: CategoryKind, bookId: ID, besides?: ID): Category | undefined {
+  const same = db
+    .get()
+    .categories.filter(
+      (c) =>
+        c.id !== besides &&
+        c.kind === kind &&
+        bookOf(c) === bookId &&
+        c.name.toLowerCase() === name.toLowerCase(),
+    );
+  return same.find((c) => !c.removed) ?? same[0];
+}
+
+function changeCategory(id: ID, fn: (c: Category) => Category): Category {
+  db.update((s) => ({ ...s, categories: s.categories.map((c) => (c.id === id ? fn(c) : c)) }));
+  const category = db.get().categories.find((c) => c.id === id);
+  if (!category) throw new MockError('Category not found.', 'not_found');
+  return category;
+}
+
+const nameTaken = (name: string, kind: CategoryKind) =>
+  new MockError(`A category named '${name}' for type '${kind}' already exists.`, 'invalid');
+
+export const categoriesRepo = {
+  create: (c: NewCategory) =>
+    simulate(() => {
+      const name = c.name.trim();
+      if (!name) throw new MockError('Give the category a name.', 'invalid');
+      const existing = categoryNamed(name, c.kind, c.bookId);
+      if (existing && !existing.removed) throw nameTaken(name, c.kind);
+      if (existing) {
+        return changeCategory(existing.id, (x) => ({ ...x, name, icon: c.icon, removed: undefined }));
+      }
+      const category: Category = {
+        id: db.id('c'),
+        name,
+        short: shortLabel(name, c.kind),
+        icon: c.icon,
+        kind: c.kind,
+        bookId: c.bookId === PERSONAL_BOOK_ID ? undefined : c.bookId,
+      };
+      // The user's own come before the ones a book starts with
+      db.update((s) => ({ ...s, categories: [category, ...s.categories] }));
+      return category;
+    }),
+  update: (id: ID, patch: CategoryPatch) =>
+    simulate(() => {
+      const before = db.get().categories.find((c) => c.id === id);
+      if (!before) throw new MockError('Category not found.', 'not_found');
+      const name = (patch.name ?? before.name).trim();
+      if (!name) throw new MockError('Give the category a name.', 'invalid');
+      const clash = categoryNamed(name, before.kind, bookOf(before), id);
+      if (clash && !clash.removed) throw nameTaken(name, before.kind);
+      const short = shortLabel(name, before.kind);
+      // An entry saved without a title is called after its category, so it follows the new name
+      db.update((s) => ({
+        ...s,
+        transactions: s.transactions.map((t) =>
+          t.categoryId === id && (t.title === before.name || t.title === before.short)
+            ? { ...t, title: short }
+            : t,
+        ),
+      }));
+      return changeCategory(id, (c) => ({ ...c, name, short, icon: patch.icon ?? c.icon }));
+    }),
+  setRemoved: (id: ID, removed: boolean) =>
+    simulate(() => {
+      const c = db.get().categories.find((x) => x.id === id);
+      const clash = c && !removed ? categoryNamed(c.name, c.kind, bookOf(c), id) : undefined;
+      if (c && clash && !clash.removed) throw nameTaken(c.name, c.kind);
+      return changeCategory(id, (x) => ({ ...x, removed: removed || undefined }));
     }),
 };
 
@@ -365,7 +516,13 @@ export interface NewRecurring {
   amount: Rupees;
   accountId: ID;
   nextDate: string;
+  /** Day of the month it repeats on, when the next month is too short for it. */
+  day?: number;
+  categoryId?: ID;
+  note?: string;
+  auto?: boolean;
 }
+export type RecurringPatch = Partial<Pick<Recurring, 'name' | 'amount' | 'nextDate'>>;
 
 export const recurringRepo = {
   create: (r: NewRecurring) =>
@@ -381,15 +538,27 @@ export const recurringRepo = {
             id,
             name: r.name.trim(),
             kind: r.kind,
-            amount: Math.round(r.amount),
-            categoryId: '',
+            amount: r.amount,
+            categoryId: r.categoryId ?? '',
             accountId: r.accountId,
             nextDate: r.nextDate,
+            auto: r.auto,
+            note: r.note,
           },
         ],
       }));
       return id;
     }),
+  update: (id: ID, patch: RecurringPatch) =>
+    simulate(() => {
+      db.update((s) => ({ ...s, recurring: s.recurring.map((r) => (r.id === id ? { ...r, ...patch } : r)) }));
+    }),
+  remove: (id: ID) =>
+    simulate(() => {
+      db.update((s) => ({ ...s, recurring: s.recurring.filter((r) => r.id !== id) }));
+    }),
+  /** Adds the entries of repeating payments that have come due. Returns how many. */
+  bookDue: () => simulate(() => 0),
 };
 
 // ---------------------------------------------------------------- net worth

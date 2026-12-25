@@ -144,7 +144,7 @@ export function GroupedBarChart({ data, height = 130 }: { data: MonthBars[]; hei
   const end = data.at(-1);
   const label =
     first && end
-      ? `Income and spending by month. Spending went from ${inr(first.spent)} in ${first.label} to ${inr(end.spent)} in ${end.label}.`
+      ? `Income and spending. Spending went from ${inr(first.spent)} in ${first.label} to ${inr(end.spent)} in ${end.label}.`
       : '';
   return (
     <View style={styles.gap14} accessible accessibilityLabel={label}>

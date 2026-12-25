@@ -1,16 +1,20 @@
+// Add an account, or change anything about one.
 import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import {
   Banner,
   Button,
   ChipGroup,
+  EmptyState,
   ListCard,
   ListRow,
   Screen,
   SectionLabel,
+  Skeleton,
   StickyFooter,
+  Text,
   TextField,
   Toggle,
   TopBar,
@@ -19,51 +23,66 @@ import { useUpsertAccount } from '@/data/queries';
 import { useActiveBook, useMoneyData } from '@/features/shared/hooks';
 import { useToastStore } from '@/store/ui';
 import { space } from '@/theme';
-import type { AccountType } from '@/types/domain';
+import type { Account, AccountType } from '@/types/domain';
 import { ALL_BOOKS_ID, PERSONAL_BOOK_ID } from '@/utils/books';
-import { groupIN } from '@/utils/format';
+import { bookOf } from '@/utils/categories';
+import { rupeeText, rupeeValue } from '@/utils/keypad';
 import { AccountTypeGrid } from './AccountTypeGrid';
+import { TYPE_SUBTITLE } from './describe';
 
-const SUBTITLE: Record<AccountType, string> = {
-  bank: 'Savings',
-  savings: 'Savings',
-  cash: 'In hand',
-  wallet: 'Wallet',
-  credit: 'Credit card',
-  custom: 'Custom',
-};
+// Cash that was overspent is below zero, so the keyboard needs a minus as well
+const SIGNED_KEYBOARD = Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric';
 
-export function EditAccountScreen() {
+function AccountForm({ existing }: { existing?: Account }) {
   const router = useRouter();
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const { accounts } = useMoneyData('all');
   const active = useActiveBook();
   const upsert = useUpsertAccount();
   const show = useToastStore((s) => s.show);
-  const existing = accounts.find((a) => a.id === id);
+  // As it was when the form opened: entries saved meanwhile move the real balance
+  const [start] = useState(() => ({
+    type: existing?.type,
+    // A card's balance is what you owe, below zero
+    balance: existing
+      ? rupeeText(existing.type === 'credit' ? 0 - existing.balance : existing.balance, true)
+      : '',
+  }));
   const [bookId, setBookId] = useState(
-    existing?.bookId ?? (active.id === ALL_BOOKS_ID ? PERSONAL_BOOK_ID : active.id),
+    existing ? bookOf(existing) : active.id === ALL_BOOKS_ID ? PERSONAL_BOOK_ID : active.id,
   );
   const [type, setType] = useState<AccountType>(existing?.type ?? 'bank');
   const [name, setName] = useState(existing?.name ?? '');
-  const [balance, setBalance] = useState(existing ? `₹${groupIN(existing.balance)}` : '');
+  const [balance, setBalance] = useState(start.balance);
+  const [creditLimit, setCreditLimit] = useState(
+    existing?.creditLimit ? rupeeText(existing.creditLimit) : '',
+  );
+  const [dueDay, setDueDay] = useState(existing?.dueDay ? String(existing.dueDay) : '');
   const [last4, setLast4] = useState(existing?.last4 ?? '');
   const [include, setInclude] = useState(existing?.includeInTotal ?? true);
   const [error, setError] = useState<string | null>(null);
+  const [dayError, setDayError] = useState<string | null>(null);
+
+  const isCard = type === 'credit';
+  const movedTo =
+    existing && bookId !== bookOf(existing) ? active.books.find((b) => b.id === bookId)?.name : undefined;
 
   const save = () => {
     setError(null);
-    const digits = balance.replace(/[^\d]/g, '');
-    const value =
-      (existing?.balance ?? 0) < 0 && type === 'credit' ? -Number(digits || '0') : Number(digits || '0');
+    setDayError(null);
+    if (isCard && dueDay && !(Number(dueDay) >= 1 && Number(dueDay) <= 31)) {
+      setDayError('Use a day from 1 to 31.');
+      return;
+    }
+    const typed = !existing || balance !== start.balance || isCard !== (start.type === 'credit');
+    const own = existing?.subtitle && existing.subtitle !== TYPE_SUBTITLE[existing.type];
     upsert.mutate(
       {
-        ...existing,
         id: existing?.id,
         name,
         type,
-        subtitle: existing?.subtitle ?? SUBTITLE[type],
-        balance: type === 'credit' ? -Math.abs(value) : value,
+        subtitle: own ? existing.subtitle : TYPE_SUBTITLE[type],
+        balance: typed ? rupeeValue(balance) * (isCard ? -1 : 1) || 0 : undefined,
+        creditLimit: (isCard && rupeeValue(creditLimit)) || undefined,
+        dueDay: (isCard && Number(dueDay)) || undefined,
         last4: last4 || undefined,
         includeInTotal: include,
         bookId: bookId === PERSONAL_BOOK_ID ? undefined : bookId,
@@ -103,28 +122,45 @@ export function EditAccountScreen() {
             selected={[bookId]}
             onChange={([v]) => v && setBookId(v)}
           />
+          {movedTo ? (
+            <Text variant="meta" color="muted">
+              {`Every entry in this account moves to ${movedTo} with it.`}
+            </Text>
+          ) : null}
         </View>
       ) : null}
       <View style={styles.gap10}>
         <SectionLabel>Type</SectionLabel>
         <AccountTypeGrid value={type} onChange={setType} />
       </View>
+      <TextField label="Account name" value={name} onChangeText={setName} placeholder="HDFC Bank" />
       <TextField
-        label="Account name"
-        value={name}
-        onChangeText={setName}
-        placeholder="HDFC Bank"
-        error={error}
-      />
-      <TextField
-        label={type === 'credit' ? 'Amount you owe' : 'Current balance'}
+        label={isCard ? 'Amount you owe' : 'Current balance'}
         value={balance}
-        onChangeText={(v) =>
-          setBalance(v.replace(/[^\d]/g, '') ? `₹${groupIN(Number(v.replace(/[^\d]/g, '')))}` : '')
-        }
-        keyboardType="number-pad"
+        onChangeText={(v) => setBalance(rupeeText(v, true))}
+        keyboardType={SIGNED_KEYBOARD}
         placeholder="₹0"
       />
+      {isCard ? (
+        <>
+          <TextField
+            label="Credit limit (optional)"
+            value={creditLimit}
+            onChangeText={(v) => setCreditLimit(rupeeText(v))}
+            keyboardType="decimal-pad"
+            placeholder="₹0"
+          />
+          <TextField
+            label="Bill due day (optional)"
+            value={dueDay}
+            onChangeText={(v) => setDueDay(v.replace(/[^\d]/g, '').slice(0, 2))}
+            keyboardType="number-pad"
+            placeholder="12"
+            hint="The day of the month your bill is due."
+            error={dayError}
+          />
+        </>
+      ) : null}
       <TextField
         label="Last 4 digits (optional)"
         value={last4}
@@ -147,6 +183,24 @@ export function EditAccountScreen() {
           {error}
         </Banner>
       ) : null}
+    </Screen>
+  );
+}
+
+export function EditAccountScreen() {
+  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { accounts, loading } = useMoneyData('all');
+  const existing = accounts.find((a) => a.id === id);
+  if (!id) return <AccountForm />;
+  if (existing) return <AccountForm key={existing.id} existing={existing} />;
+  return (
+    <Screen gap={space[20]}>
+      <TopBar variant="modal" title="Edit account" />
+      {loading ? (
+        <Skeleton width="100%" height={320} />
+      ) : (
+        <EmptyState icon="bank" title="Account not found" body="It may have been removed." />
+      )}
     </Screen>
   );
 }

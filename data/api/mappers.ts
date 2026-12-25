@@ -6,8 +6,8 @@ import type {
   AccountType,
   Asset,
   AssetKind,
+  Book,
   Category,
-  ChartToken,
   Goal,
   Group,
   GroupExpense,
@@ -21,7 +21,7 @@ import type {
   Transaction,
   User,
 } from '@/types/domain';
-import { BUSINESS_CATEGORIES, PERSONAL_BOOK_ID } from '@/utils/books';
+import { PERSONAL_BOOK_ID, standardCategory } from '@/utils/categories';
 import { inr } from '@/utils/format';
 import { IST_OFFSET_MINUTES } from './config';
 
@@ -43,6 +43,7 @@ export interface WireAccount {
   credit_limit: string | null;
   due_date: number | null;
   archived: boolean;
+  in_closed_book?: boolean;
   include_in_total: boolean;
   institution_name?: string;
   account_number_mask?: string;
@@ -51,10 +52,12 @@ export interface WireAccount {
 export interface WireBook {
   id: string;
   name: string;
+  archived?: boolean;
 }
 export interface WireCategory {
   id: string;
   user_id: string | null;
+  book_id?: string | null;
   name: string;
   category_type: string;
   icon: string;
@@ -132,6 +135,7 @@ export interface WireRecurring {
   account_id: string;
   category_id: string | null;
   next_due_date: string;
+  auto_pay?: boolean;
   status: string;
   notes: string | null;
   metadata_json: Record<string, unknown> | null;
@@ -150,43 +154,6 @@ export interface WireLiability {
   remaining_amount: string;
   monthly_emi: string | null;
 }
-
-// ---------------------------------------------------------------- the categories the app is built around
-
-export interface StandardCategory {
-  name: string;
-  short: string;
-  icon: IconName;
-  kind: 'expense' | 'income';
-  chartToken?: ChartToken;
-}
-
-/** Created for each new user so the entry screens' chips work as designed (spec §9.4). */
-export const STANDARD_CATEGORIES: StandardCategory[] = [
-  { name: 'Food', short: 'Food', icon: 'food', kind: 'expense', chartToken: 'chart2' },
-  { name: 'Transport', short: 'Transport', icon: 'car', kind: 'expense', chartToken: 'chart3' },
-  { name: 'Shopping', short: 'Shopping', icon: 'bag', kind: 'expense', chartToken: 'chart4' },
-  { name: 'Bills', short: 'Bills', icon: 'bolt', kind: 'expense', chartToken: 'chart1' },
-  { name: 'Health', short: 'Health', icon: 'heart', kind: 'expense' },
-  { name: 'Fun and subscriptions', short: 'Fun', icon: 'film', kind: 'expense' },
-  { name: 'Home', short: 'Home', icon: 'home', kind: 'expense' },
-  { name: 'Gifts', short: 'Gifts', icon: 'gift', kind: 'expense' },
-  { name: 'Salary', short: 'Salary', icon: 'income', kind: 'income' },
-  { name: 'Freelancing', short: 'Freelancing', icon: 'briefcase', kind: 'income' },
-  { name: 'Business', short: 'Business', icon: 'briefcase', kind: 'income' },
-  { name: 'Gift', short: 'Gift', icon: 'gift', kind: 'income' },
-  { name: 'Cashback', short: 'Cashback', icon: 'coin', kind: 'income' },
-  { name: 'Interest', short: 'Interest', icon: 'percent', kind: 'income' },
-  { name: 'Other', short: 'Other', icon: 'coin', kind: 'income' },
-];
-
-export const EXPENSE_CHIP_ORDER = ['Food', 'Transport', 'Shopping', 'Bills', 'Health', 'Fun and subscriptions'];
-export const INCOME_CHIP_ORDER = ['Salary', 'Freelancing', 'Business', 'Gift', 'Cashback', 'Interest', 'Other'];
-
-export const categoryKey = (name: string, kind: string) => `${kind}:${name.trim().toLowerCase()}`;
-const STANDARD_BY_KEY = new Map<string, StandardCategory>(
-  [...STANDARD_CATEGORIES, ...BUSINESS_CATEGORIES].map((c) => [categoryKey(c.name, c.kind), c]),
-);
 
 // ---------------------------------------------------------------- small helpers
 
@@ -279,19 +246,28 @@ export function toAccount(a: WireAccount, today: string): Account {
     balance: num(a.balance),
     creditLimit: a.credit_limit !== null ? num(a.credit_limit) : undefined,
     dueDate: a.due_date ? nextDueDate(a.due_date, today) : undefined,
+    dueDay: a.due_date ?? undefined,
     includeInTotal: a.include_in_total,
     archived: a.archived,
     bookId: a.book_id ?? undefined,
+    inClosedBook: a.in_closed_book || undefined,
   };
 }
 
-export function fromAccount(a: Omit<Account, 'id' | 'archived'>) {
+/** What the Edit account screen saves. A balance left out stays as it is. */
+export type AccountInput = Pick<
+  Account,
+  'name' | 'type' | 'subtitle' | 'last4' | 'creditLimit' | 'dueDay' | 'includeInTotal' | 'bookId'
+> & { id?: Account['id']; balance?: Account['balance'] };
+
+export function fromAccount(a: AccountInput) {
   return {
     name: a.name.trim(),
     type: ACCOUNT_TYPE_OUT[a.type],
-    balance: String(a.balance),
+    // Entries saved since the form was opened have moved the balance: only send one the user typed
+    ...(a.balance === undefined ? null : { balance: String(a.balance) }),
     credit_limit: a.creditLimit !== undefined ? String(a.creditLimit) : null,
-    due_date: a.dueDate ? Number(a.dueDate.slice(8, 10)) : null,
+    due_date: a.dueDay ?? null,
     include_in_total: a.includeInTotal,
     institution_name: a.subtitle ?? '',
     account_number_mask: a.last4 ?? '',
@@ -299,8 +275,12 @@ export function fromAccount(a: Omit<Account, 'id' | 'archived'>) {
   };
 }
 
+export function toBook(b: WireBook): Book {
+  return { id: b.id, name: b.name, kind: 'business', closed: b.archived || undefined };
+}
+
 export function toCategory(c: WireCategory): Category {
-  const standard = STANDARD_BY_KEY.get(categoryKey(c.name, c.category_type));
+  const standard = standardCategory(c.name, c.category_type);
   const kind = c.category_type === 'income' ? 'income' : 'expense';
   return {
     id: c.id,
@@ -309,6 +289,9 @@ export function toCategory(c: WireCategory): Category {
     icon: icon(c.icon, standard?.icon ?? (kind === 'income' ? 'income' : 'tag')),
     kind,
     chartToken: standard?.chartToken,
+    bookId: c.book_id ?? undefined,
+    removed: !c.is_active || undefined,
+    shared: !c.user_id || c.is_default || undefined,
   };
 }
 
@@ -404,6 +387,7 @@ export function toRecurring(r: WireRecurring): Recurring {
     categoryId: r.category_id ?? '',
     accountId: r.account_id,
     nextDate: r.next_due_date,
+    auto: r.auto_pay || undefined,
     note: r.notes || undefined,
     emi: emi ? { paid: num(emi.paid as string), total: num(emi.total as string), remaining: num(emi.remaining as string) } : undefined,
     letter: typeof meta.letter === 'string' ? meta.letter : undefined,

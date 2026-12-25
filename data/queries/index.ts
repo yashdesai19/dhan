@@ -8,6 +8,7 @@ import {
   authRepo,
   booksRepo,
   budgetRepo,
+  categoriesRepo,
   goalsRepo,
   netWorthRepo,
   recurringRepo,
@@ -17,8 +18,10 @@ import {
   splitsRepo,
   transactionsRepo,
 } from '@/data/repositories';
-import type { MonthKey } from '@/types/domain';
+import type { CategoryPatch, RecurringPatch } from '@/data/repositories';
+import type { Category, MonthKey, Transaction } from '@/types/domain';
 import { qk, type QueryKeyName } from './keys';
+import { refresh, refreshBook, refreshMoney } from './refresh';
 
 export { qk } from './keys';
 
@@ -77,9 +80,6 @@ export const useInsights = () => useQuery({ queryKey: qk.insights, queryFn: read
 export const useDevices = () => useQuery({ queryKey: qk.devices, queryFn: readRepo.devices });
 export const useRecentSearches = () =>
   useQuery({ queryKey: qk.recentSearches, queryFn: readRepo.recentSearches });
-/** Entry-screen chip order; static for the session. */
-export const useChipOrder = () =>
-  useQuery({ queryKey: qk.chipOrder, queryFn: readRepo.chipOrder, staleTime: Infinity });
 
 /** Closed-month history for Reports; fails when offline (OfflineError state). */
 export function useHistory() {
@@ -90,38 +90,57 @@ export function useHistory() {
 
 function useInvalidate() {
   const qc = useQueryClient();
-  return (...keys: QueryKeyName[]) => Promise.all(keys.map((k) => qc.invalidateQueries({ queryKey: qk[k] })));
+  return (...keys: QueryKeyName[]) => refresh(qc, ...keys);
 }
 
 const MONEY: QueryKeyName[] = ['transactions', 'accounts'];
 
 export function useAddExpense() {
-  const inv = useInvalidate();
-  return useMutation({ mutationFn: transactionsRepo.addExpense, onSuccess: () => inv(...MONEY) });
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: transactionsRepo.addExpense,
+    onSuccess: (t) => refreshMoney(qc, t.date),
+  });
 }
 export function useAddIncome() {
-  const inv = useInvalidate();
-  return useMutation({ mutationFn: transactionsRepo.addIncome, onSuccess: () => inv(...MONEY) });
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: transactionsRepo.addIncome,
+    onSuccess: (t) => refreshMoney(qc, t.date),
+  });
 }
 export function useAddTransfer() {
-  const inv = useInvalidate();
-  return useMutation({ mutationFn: transactionsRepo.addTransfer, onSuccess: () => inv(...MONEY) });
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: transactionsRepo.addTransfer,
+    onSuccess: (t) => refreshMoney(qc, t.date),
+  });
 }
 export function useUpdateTransaction() {
-  const inv = useInvalidate();
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: { id: string; patch: Parameters<typeof transactionsRepo.update>[1] }) =>
       transactionsRepo.update(v.id, v.patch),
-    onSuccess: () => inv(...MONEY),
+    onSuccess: (t) => {
+      // Still the list from before the change, so the month it moved out of is known too
+      const before = qc.getQueryData<Transaction[]>(qk.transactions)?.find((x) => x.id === t.id);
+      return refreshMoney(qc, t.date, before?.date);
+    },
   });
 }
 export function useDeleteTransaction() {
-  const inv = useInvalidate();
-  return useMutation({ mutationFn: transactionsRepo.remove, onSuccess: () => inv(...MONEY) });
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: transactionsRepo.remove,
+    onSuccess: (t) => refreshMoney(qc, t.date),
+  });
 }
 export function useRestoreTransaction() {
-  const inv = useInvalidate();
-  return useMutation({ mutationFn: transactionsRepo.restore, onSuccess: () => inv(...MONEY) });
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: transactionsRepo.restore,
+    onSuccess: (t) => refreshMoney(qc, t.date),
+  });
 }
 export function useAddRecentSearch() {
   const inv = useInvalidate();
@@ -139,12 +158,58 @@ export function useArchiveAccount() {
   const inv = useInvalidate();
   return useMutation({ mutationFn: accountsRepo.archive, onSuccess: () => inv('accounts') });
 }
+export function useRestoreAccount() {
+  const inv = useInvalidate();
+  return useMutation({ mutationFn: accountsRepo.restore, onSuccess: () => inv('accounts') });
+}
 
 export function useCreateBook() {
   const inv = useInvalidate();
   return useMutation({
     mutationFn: booksRepo.create,
     onSuccess: () => inv('books', 'accounts', 'categories'),
+  });
+}
+export function useRenameBook() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: (v: { id: string; name: string }) => booksRepo.rename(v.id, v.name),
+    onSuccess: () => inv('books', 'accounts'),
+  });
+}
+/** Close a book (hide it and everything in it) or open it again. */
+export function useSetBookClosed() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; closed: boolean }) => booksRepo.setClosed(v.id, v.closed),
+    onSuccess: () => refreshBook(qc),
+  });
+}
+
+export function useCreateCategory() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: categoriesRepo.create,
+    onSuccess: (c) => {
+      // Listed at once, so the entry being added can use it before the list is fetched again
+      qc.setQueryData<Category[]>(qk.categories, (all) => all && [c, ...all.filter((x) => x.id !== c.id)]);
+      return refresh(qc, 'categories');
+    },
+  });
+}
+/** Entries titled after the category are renamed along with it, so they are fetched again too. */
+export function useUpdateCategory() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: (v: { id: string; patch: CategoryPatch }) => categoriesRepo.update(v.id, v.patch),
+    onSuccess: () => inv('categories', 'transactions'),
+  });
+}
+export function useSetCategoryRemoved() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: (v: { id: string; removed: boolean }) => categoriesRepo.setRemoved(v.id, v.removed),
+    onSuccess: () => inv('categories'),
   });
 }
 
@@ -214,6 +279,17 @@ export function useCreateGroup() {
 export function useCreateRecurring() {
   const inv = useInvalidate();
   return useMutation({ mutationFn: recurringRepo.create, onSuccess: () => inv('recurring') });
+}
+export function useUpdateRecurring() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: (v: { id: string; patch: RecurringPatch }) => recurringRepo.update(v.id, v.patch),
+    onSuccess: () => inv('recurring'),
+  });
+}
+export function useStopRecurring() {
+  const inv = useInvalidate();
+  return useMutation({ mutationFn: recurringRepo.remove, onSuccess: () => inv('recurring') });
 }
 export function useAddHolding() {
   const inv = useInvalidate();

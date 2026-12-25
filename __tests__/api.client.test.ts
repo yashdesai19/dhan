@@ -18,6 +18,14 @@ import {
   toTransaction,
   type WireAccount,
 } from '@/data/api/mappers';
+import {
+  accountsRepo,
+  booksRepo,
+  categoriesRepo,
+  readRepo,
+  recurringRepo,
+  transactionsRepo,
+} from '@/data/api/repositories';
 import { tokens } from '@/data/api/tokens';
 
 type Reply = { status: number; body?: unknown };
@@ -183,6 +191,7 @@ describe('API mappers', () => {
       balance: -5000,
       creditLimit: 100000,
       dueDate: '2026-10-12',
+      dueDay: 12,
       includeInTotal: true,
       archived: false,
     });
@@ -245,5 +254,206 @@ describe('API mappers', () => {
       new Map([['c1', food]]),
     );
     expect([tx.title, tx.date, tx.time, tx.amount]).toEqual(['Fun', '2026-09-30', '13:20', 450]);
+  });
+});
+
+describe('API repositories: books, categories and changing entries', () => {
+  const category = (id: string, name: string, p: object = {}) => ({
+    id,
+    user_id: 'u',
+    book_id: null,
+    name,
+    category_type: 'expense',
+    icon: 'tag',
+    is_default: false,
+    is_active: true,
+    ...p,
+  });
+  const account = (id: string, p: object = {}): WireAccount => ({
+    id,
+    name: id,
+    type: 'cash',
+    balance: '0.00',
+    credit_limit: null,
+    due_date: null,
+    archived: false,
+    include_in_total: true,
+    ...p,
+  });
+  const transaction = (p: object = {}) => ({
+    id: 't1',
+    account_id: 'till',
+    destination_account_id: null,
+    category_id: null,
+    amount: '100.00',
+    type: 'expense',
+    description: 'Expense',
+    transaction_date: '2026-09-30T07:50:00Z',
+    notes: '',
+    status: 'completed',
+    ...p,
+  });
+  const accounts = [account('till', { book_id: 'shop' }), account('cash')];
+  const categories = [
+    category('packing', 'Packing', { book_id: 'shop' }),
+    category('tea', 'Tea', { book_id: 'shop', is_active: false }),
+    category('food', 'Food'),
+  ];
+
+  /** A server with that data, which answers a write with the row it was sent. */
+  function serveBooks(rows: unknown[] = categories) {
+    serve((url, init) => {
+      const path = url.replace(/^.*?(?=\/[a-z])/, '');
+      if (init.method === 'GET') {
+        if (path.startsWith('/accounts')) return json(200, accounts);
+        if (path === '/categories') return json(200, rows);
+        return json(200, transaction());
+      }
+      const sent = JSON.parse(String(init.body ?? '{}')) as object;
+      if (path.startsWith('/transactions')) return json(200, transaction(sent));
+      if (path.startsWith('/categories')) return json(200, category('new', 'New', sent));
+      if (path.startsWith('/books')) return json(200, { id: 'shop', name: 'Shop', ...sent });
+      return json(200, account('till', sent));
+    });
+  }
+  /** What was written: "METHOD /path" and the body. */
+  const written = () =>
+    calls
+      .filter((c) => c.init.method !== 'GET')
+      .map((c) => [
+        `${c.init.method} ${c.url.replace(/^.*?(?=\/[a-z])/, '')}`,
+        JSON.parse(String(c.init.body ?? 'null')) as Record<string, unknown>,
+      ]);
+
+  it('knows which book a category is in and that a removed one is gone from it', async () => {
+    serveBooks();
+    const read = await readRepo.categories();
+    expect(read.map((c) => [c.id, c.bookId, !!c.removed])).toEqual([
+      ['packing', 'shop', false],
+      ['tea', 'shop', true],
+      ['food', undefined, false],
+    ]);
+  });
+
+  it('does not offer a shared category again once the user has their own', async () => {
+    const shared = { user_id: null, is_default: true };
+    serveBooks([...categories, category('s1', 'Food', shared), category('s2', 'Transport', shared)]);
+    const offered = (await readRepo.categories()).filter((c) => !c.removed);
+    expect(offered.map((c) => c.id)).toEqual(['packing', 'food']);
+    serveBooks([category('s1', 'Food', shared)]);
+    expect((await readRepo.categories()).filter((c) => !c.removed).map((c) => c.id)).toEqual(['s1']);
+  });
+
+  it('always says which book a new category is for', async () => {
+    serveBooks();
+    await categoriesRepo.create({ name: ' Packing tape ', kind: 'expense', icon: 'bag', bookId: 'shop' });
+    await categoriesRepo.create({ name: 'Chai', kind: 'expense', icon: 'food', bookId: 'personal' });
+    expect(written()).toEqual([
+      ['POST /categories', { name: 'Packing tape', category_type: 'expense', icon: 'bag', book_id: 'shop' }],
+      ['POST /categories', { name: 'Chai', category_type: 'expense', icon: 'food', book_id: null }],
+    ]);
+  });
+
+  it('renames, closes and reopens a book, and reads closed ones too', async () => {
+    serveBooks();
+    await booksRepo.rename('shop', ' Sharma Traders ');
+    const closed = await booksRepo.setClosed('shop', true);
+    await booksRepo.setClosed('shop', false);
+    expect(closed.closed).toBe(true);
+    expect(written()).toEqual([
+      ['PATCH /books/shop', { name: 'Sharma Traders' }],
+      ['PATCH /books/shop', { archived: true }],
+      ['PATCH /books/shop', { archived: false }],
+    ]);
+    serve(() => json(200, []));
+    await readRepo.books();
+    expect(calls[0]!.url).toContain('/books?include_archived=true');
+  });
+
+  it('sends an account’s balance only when it was changed', async () => {
+    serveBooks();
+    const card = {
+      id: 'till',
+      name: 'Card',
+      type: 'credit' as const,
+      subtitle: 'Credit card',
+      creditLimit: 50000,
+      dueDay: 12,
+      includeInTotal: true,
+    };
+    await accountsRepo.upsert(card);
+    await accountsRepo.upsert({ ...card, creditLimit: undefined, dueDay: undefined, balance: -120.5 });
+    const [first, second] = written().map(([, body]) => body as Record<string, unknown>);
+    expect(first).not.toHaveProperty('balance');
+    expect(first).toMatchObject({ credit_limit: '50000', due_date: 12, book_id: null });
+    expect(second).toMatchObject({ balance: '-120.5', credit_limit: null, due_date: null });
+  });
+
+  it('saves an entry on the day it was for, in the book of its account', async () => {
+    serveBooks();
+    await transactionsRepo.addExpense({
+      amount: 99.5,
+      accountId: 'till',
+      categoryId: 'packing',
+      date: '2026-07-04',
+    });
+    const [, body] = written()[0]!;
+    expect(body).toMatchObject({
+      account_id: 'till',
+      category_id: 'packing',
+      amount: '99.5',
+      description: 'Packing',
+    });
+    expect(String((body as Record<string, unknown>).transaction_date)).toMatch(/^2026-07-04T/);
+  });
+
+  it('saves an entry even if the phone still had a category the server does not', async () => {
+    serveBooks();
+    await transactionsRepo.addIncome({ amount: 10, accountId: 'till', categoryId: 'from-an-old-copy' });
+    expect(written()[0]![1]).toMatchObject({ category_id: null, description: 'Income' });
+  });
+
+  it('changes only what was edited, and can move an entry to another type, account and day', async () => {
+    serveBooks();
+    await transactionsRepo.update('t1', { amount: 40 });
+    await transactionsRepo.update('t1', { type: 'income', accountId: 'cash', categoryId: undefined });
+    await transactionsRepo.update('t1', { toAccountId: 'cash', date: '2026-08-01', note: undefined });
+    expect(written()).toEqual([
+      ['PATCH /transactions/t1', { amount: '40' }],
+      ['PATCH /transactions/t1', { type: 'income', account_id: 'cash', category_id: null }],
+      [
+        'PATCH /transactions/t1',
+        // Its own time of day stays
+        { destination_account_id: 'cash', transaction_date: '2026-08-01T13:20:00+05:30', notes: '' },
+      ],
+    ]);
+  });
+
+  it('sets an entry to repeat, and asks for due ones until none is left', async () => {
+    const runs = [2, 1, 0];
+    const sent: [string, unknown][] = [];
+    serve((url, init) => {
+      sent.push([url.replace(/^.*?(?=\/[a-z])/, ''), init.body ? JSON.parse(String(init.body)) : null]);
+      return json(200, url.includes('process-due') ? { executed_count: runs.shift() } : { id: 'r1' });
+    });
+    await recurringRepo.create({
+      name: 'Rent',
+      kind: 'bill',
+      amount: 9000.5,
+      accountId: 'till',
+      categoryId: 'packing',
+      nextDate: '2027-02-28',
+      day: 31,
+      auto: true,
+    });
+    expect(sent[0]![1]).toMatchObject({
+      amount: '9000.5',
+      category_id: 'packing',
+      next_due_date: '2027-02-28',
+      anchor_day: 31,
+      auto_pay: true,
+    });
+    expect(await recurringRepo.bookDue()).toBe(3);
+    expect(sent).toHaveLength(4);
   });
 });

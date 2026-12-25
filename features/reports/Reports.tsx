@@ -24,14 +24,21 @@ import {
 import { useAssets, useLiabilities } from '@/data/queries';
 import { useActiveBook, useMoneyData, useScopedHistory, useToday } from '@/features/shared/hooks';
 import { iconSize, radius, size, space, useColors } from '@/theme';
-import { profitAndLoss } from '@/utils/books';
-import { dayMonth, monthName, monthYear, shiftMonth } from '@/utils/dates';
+import { bookHistory, profitAndLoss } from '@/utils/books';
+import { categoryOptions } from '@/utils/categories';
+import { dayMonth, monthName, shiftMonth } from '@/utils/dates';
 import { inr, signedPercent } from '@/utils/format';
 import { netWorth } from '@/utils/netWorth';
-import { compareWithPrevious, sixMonthSeries, topExpenses } from '@/utils/reports';
-import { expenseCategoryIds, monthTotals, spendingBreakdown } from '@/utils/summary';
-
-type Period = 'month' | 'quarter' | 'year';
+import {
+  compareWithPrevious,
+  largestCategories,
+  quarterSeries,
+  reportSpan,
+  sixMonthSeries,
+  topExpenses,
+  type Period,
+} from '@/utils/reports';
+import { monthTotals, spendingBreakdown } from '@/utils/summary';
 
 function OfflineError({ onRetry }: { onRetry: () => void }) {
   const c = useColors();
@@ -61,7 +68,7 @@ export function ReportsScreen() {
   const { month } = useToday();
   const money = useMoneyData();
   const history = useScopedHistory();
-  const { book, isBusiness } = useActiveBook();
+  const { book, books, isBusiness } = useActiveBook();
   const assets = useAssets();
   const liabilities = useLiabilities();
   const [period, setPeriod] = useState<Period>('month');
@@ -69,32 +76,34 @@ export function ReportsScreen() {
   const view = useMemo(() => {
     const h = history.data ?? [];
     const t = money.transactions;
-    const totals = monthTotals(t, month);
-    const breakdown = spendingBreakdown(t, month, money.categories);
-    const idOf = (name: string) => expenseCategoryIds(money.categories, [name])[0] ?? name;
-    const compare = compareWithPrevious(h, t, month, [
+    const span = reportSpan(period, month);
+    // The loaded history is five months; two years covers the financial year before this one
+    const past = period === 'month' ? h : bookHistory(t, month, 24);
+    const totals = monthTotals(t, span.months);
+    const breakdown = spendingBreakdown(t, span.months, money.categories);
+    const largest = categoryOptions(largestCategories(past, t, span, money.categories), books);
+    const compare = compareWithPrevious(past, t, span, [
       { id: 'total', label: 'Total spending' },
-      { id: idOf('Food'), label: 'Food' },
-      { id: idOf('Transport'), label: 'Transport' },
-      { id: idOf('Shopping'), label: 'Shopping' },
+      ...largest.map((c) => ({ id: c.value, label: c.label })),
     ]);
     const nw = netWorth(money.accounts, assets.data ?? [], liabilities.data ?? []);
     const lastNw = h.at(-1)?.netWorth ?? nw.net;
     return {
+      span,
       totals,
       breakdown,
       compare,
-      series: sixMonthSeries(h, t, month),
-      top: topExpenses(t, month),
+      series: period === 'month' ? sixMonthSeries(h, t, month) : quarterSeries(t, month, period),
+      top: topExpenses(t, span.months),
       nw,
       nwChange: nw.net - lastNw,
-      pl: profitAndLoss(t, month, money.categories),
+      pl: profitAndLoss(t, span.months, money.categories),
     };
-  }, [history.data, money, month, assets.data, liabilities.data]);
+  }, [history.data, money, month, period, books, assets.data, liabilities.data]);
 
   const offline = history.isError;
   const loading = money.loading || history.isPending;
-  const prev = monthName(shiftMonth(month, -1), true);
+  const prev = view.span.previousLabel;
 
   return (
     <Screen
@@ -122,7 +131,7 @@ export function ReportsScreen() {
       {!offline ? (
         <View style={styles.between}>
           <Text variant="body" weight="semibold">
-            {monthYear(month)}
+            {view.span.title}
           </Text>
           <Text variant="meta" color="muted">{`vs ${prev}`}</Text>
         </View>
@@ -160,7 +169,7 @@ export function ReportsScreen() {
         <>
           {isBusiness ? (
             <>
-              <SectionHeader title={`Profit and loss · ${monthName(month, true)}`} />
+              <SectionHeader title={`Profit and loss · ${view.span.label}`} />
               <ListCard>
                 {view.pl.income.map((l) => (
                   <ListRow
@@ -196,7 +205,7 @@ export function ReportsScreen() {
             <View style={styles.between}>
               <Text variant="section">Income vs spending</Text>
               <Text variant="meta" color="muted">
-                6 months
+                {period === 'month' ? '6 months' : period === 'quarter' ? '4 quarters' : 'By quarter'}
               </Text>
             </View>
             <GroupedBarChart data={view.series} />
@@ -207,17 +216,28 @@ export function ReportsScreen() {
           </Card>
           <SectionHeader title={`Compared with ${prev}`} />
           <ListCard>
-            {view.compare.map((r) => (
-              <ListRow
-                key={r.id}
-                title={r.label}
-                subtitle={`${inr(r.previous)} in ${prev}`}
-                trailing={
-                  <RowAmount value={signedPercent(r.change)} color={r.change <= 0 ? 'income' : 'expense'} />
-                }
-                accessibilityLabel={`${r.label}, ${r.change <= 0 ? 'down' : 'up'} ${Math.abs(r.change)} percent from ${inr(r.previous)}`}
-              />
-            ))}
+            {view.compare.map((r) => {
+              // Nothing last month has no percentage, so say how much it is instead
+              const started = r.previous === 0 && r.current > 0;
+              return (
+                <ListRow
+                  key={r.id}
+                  title={r.label}
+                  subtitle={`${inr(r.previous)} in ${prev}`}
+                  trailing={
+                    <RowAmount
+                      value={started ? inr(r.current, 'plus') : signedPercent(r.change)}
+                      color={started || r.change > 0 ? 'expense' : 'income'}
+                    />
+                  }
+                  accessibilityLabel={
+                    started
+                      ? `${r.label}, ${inr(r.current)}, nothing in ${prev}`
+                      : `${r.label}, ${r.change <= 0 ? 'down' : 'up'} ${Math.abs(r.change)} percent from ${inr(r.previous)}`
+                  }
+                />
+              );
+            })}
           </ListCard>
           <SectionHeader title="Top expenses" />
           <ListCard>
@@ -243,7 +263,7 @@ export function ReportsScreen() {
               <ListRow
                 leading={<IconTile icon="trend" tone="primary" size="lg" />}
                 title={`Net worth ${inr(view.nw.net)}`}
-                subtitle={`${inr(view.nwChange, 'plus')} since ${prev}`}
+                subtitle={`${inr(view.nwChange, 'plus')} since ${monthName(shiftMonth(month, -1), true)}`}
                 subtitleColor={view.nwChange >= 0 ? 'income' : 'expense'}
                 chevron
                 pad={14}

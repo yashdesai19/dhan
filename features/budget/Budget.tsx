@@ -23,13 +23,10 @@ import { useActiveBook, useMoneyData, useScopedHistory, useToday } from '@/featu
 import { useToastStore } from '@/store/ui';
 import { iconSize, space } from '@/theme';
 import { PERSONAL_BOOK_ID } from '@/utils/books';
-import { budgetStatus, suggestBudget, type CategoryBudgetStatus } from '@/utils/budget';
+import { budgetStatus, suggestBudget, topByAverage, type CategoryBudgetStatus } from '@/utils/budget';
+import { categoriesOf } from '@/utils/categories';
 import { dayMonth, monthName, monthOf, shiftMonth } from '@/utils/dates';
-import { inr, plural } from '@/utils/format';
-import { expenseCategoryIds } from '@/utils/summary';
-
-// By name, so it works with the demo's ids and the server's
-const BUDGETABLE = ['Bills', 'Food', 'Transport', 'Shopping'];
+import { inr, listNames, plural } from '@/utils/format';
 
 function MonthSwitch({ month, onChange }: { month: string; onChange: (m: string) => void }) {
   return (
@@ -120,11 +117,12 @@ export function BudgetScreen() {
       ),
     [budgets.data, money.transactions, month, today],
   );
-  const budgetable = useMemo(() => expenseCategoryIds(money.categories, BUDGETABLE), [money.categories]);
-  const suggestion = useMemo(
-    () => suggestBudget(history.data ?? [], money.transactions, budgetable, current),
-    [history.data, money.transactions, budgetable, current],
-  );
+  const suggestion = useMemo(() => {
+    const closed = history.data ?? [];
+    const mine = categoriesOf(money.categories, PERSONAL_BOOK_ID, 'expense').map((c) => c.id);
+    const top = topByAverage(closed, money.transactions, mine, current);
+    return suggestBudget(closed, money.transactions, top, current);
+  }, [history.data, money.categories, money.transactions, current]);
 
   if (money.loading || budgets.isPending) {
     return (
@@ -137,6 +135,7 @@ export function BudgetScreen() {
     );
   }
 
+  const catName = (id: string) => money.categories.find((c) => c.id === id)?.short ?? id;
   const header = (
     <View style={styles.header}>
       <Text variant="title" accessibilityRole="header">
@@ -166,8 +165,11 @@ export function BudgetScreen() {
             <>
               <Money amount={suggestion.total} size="sm" />
               <Text variant="small" color="muted">
-                Based on your last 3 months, with 10% breathing room. Split across Bills, Food, Transport and
-                Shopping.
+                {`Based on your last 3 months, with 10% breathing room. Split across ${listNames(
+                  Object.entries(suggestion.split)
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([id]) => catName(id)),
+                )}.`}
               </Text>
             </>
           ) : (
@@ -200,16 +202,7 @@ export function BudgetScreen() {
               kind={suggestion.total > 0 ? 'secondary' : 'primary'}
               size="sm"
               grow
-              onPress={() =>
-                router.push({
-                  pathname: '/budget/[category]/edit',
-                  params: {
-                    category:
-                      money.categories.find((c) => c.kind === 'expense' && c.short === 'Food')?.id ?? 'new',
-                    month,
-                  },
-                })
-              }
+              onPress={() => router.push({ pathname: '/budget/new/edit', params: { month } })}
             />
           </View>
         </Card>
@@ -218,7 +211,6 @@ export function BudgetScreen() {
   }
 
   const warn = status.categories.find((c) => c.tone !== 'ok');
-  const catName = (id: string) => money.categories.find((c) => c.id === id)?.short ?? id;
   const catIcon = (id: string) => money.categories.find((c) => c.id === id)?.icon ?? 'tag';
   const rest =
     status.daysLeft === 1 ? 'the rest of the month' : `the next ${plural(status.daysLeft, 'day', 'days')}`;

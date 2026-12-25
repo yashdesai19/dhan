@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Button, ChipGroup, SectionLabel, Sheet, TextButton, TextField, useSheet } from '@/components';
-import { useMoneyData, useToday } from '@/features/shared/hooks';
+import { useActiveBook, useMoneyData, useToday } from '@/features/shared/hooks';
 import {
   applyFilters,
   defaultFilters,
@@ -12,10 +12,10 @@ import {
 } from '@/store/filters';
 import { space } from '@/theme';
 import type { TxType } from '@/types/domain';
+import { categoryOptions } from '@/utils/categories';
 import { groupIN, plural } from '@/utils/format';
-import { expenseCategoryIds } from '@/utils/summary';
 
-const RANGES: DateRange[] = ['This month', 'Last month', '3 months', 'Custom'];
+const RANGES: DateRange[] = ['This month', 'Last month', '3 months', 'All time'];
 const TYPES: { value: TxType; label: string }[] = [
   { value: 'expense', label: 'Expense' },
   { value: 'income', label: 'Income' },
@@ -27,6 +27,7 @@ function Body({ f, setF }: { f: TxFilters; setF: (u: (x: TxFilters) => TxFilters
   const { close } = useSheet();
   const { today } = useToday();
   const money = useMoneyData();
+  const { books } = useActiveBook();
   const stored = useFiltersStore((s) => s.filters);
   const apply = useFiltersStore((s) => s.set);
   const patch = (p: Partial<TxFilters>) => setF((x) => ({ ...x, ...p }));
@@ -35,15 +36,11 @@ function Body({ f, setF }: { f: TxFilters; setF: (u: (x: TxFilters) => TxFilters
     () => applyFilters(money.transactions, { ...f, quick: 'All' }, today).length,
     [money.transactions, f, today],
   );
-  const catIds = expenseCategoryIds(money.categories, [
-    'Food',
-    'Transport',
-    'Shopping',
-    'Bills',
-    'Health',
-    'Fun',
-  ]);
-  const cats = money.categories.filter((c) => catIds.includes(c.id));
+  // The ones this book's entries have, so every chip finds something
+  const cats = useMemo(() => {
+    const used = new Set(money.transactions.map((t) => t.categoryId));
+    return money.categories.filter((c) => used.has(c.id));
+  }, [money.transactions, money.categories]);
   const accts = money.accounts.filter((a) => !a.archived);
   const money$ = (v: string) =>
     v.replace(/[^\d]/g, '') ? `₹${groupIN(Number(v.replace(/[^\d]/g, '')))}` : '';
@@ -62,15 +59,17 @@ function Body({ f, setF }: { f: TxFilters; setF: (u: (x: TxFilters) => TxFilters
         <SectionLabel>Type</SectionLabel>
         <ChipGroup multi options={TYPES} selected={f.types} onChange={(types) => patch({ types })} />
       </View>
-      <View style={styles.group}>
-        <SectionLabel>Category</SectionLabel>
-        <ChipGroup
-          multi
-          options={cats.map((c) => ({ value: c.id, label: c.short }))}
-          selected={f.categoryIds}
-          onChange={(categoryIds) => patch({ categoryIds })}
-        />
-      </View>
+      {cats.length ? (
+        <View style={styles.group}>
+          <SectionLabel>Category</SectionLabel>
+          <ChipGroup
+            multi
+            options={categoryOptions(cats, books)}
+            selected={f.categoryIds}
+            onChange={(categoryIds) => patch({ categoryIds })}
+          />
+        </View>
+      ) : null}
       <View style={styles.group}>
         <SectionLabel>Account</SectionLabel>
         <ChipGroup
@@ -129,6 +128,7 @@ export function FiltersSheet() {
     <Sheet
       title="Filters"
       label="Filters"
+      scroll
       headerRight={<TextButton label="Reset" color="muted" onPress={() => setF(defaultFilters)} />}
     >
       <Body f={f} setF={setF} />

@@ -19,8 +19,8 @@ import {
 import { useAddRecentSearch, useRecentSearches } from '@/data/queries';
 import { useMoneyData, useToday } from '@/features/shared/hooks';
 import { fonts, iconSize, radius, size, space, textVariants, useColors } from '@/theme';
-import { weekdayDayMonth } from '@/utils/dates';
-import { describeTransaction } from '@/utils/describe';
+import { dayLabel } from '@/utils/dates';
+import { describeTransaction, transactionTitle } from '@/utils/describe';
 import { inr, percent, plural } from '@/utils/format';
 import { categoryTotals, sortNewestFirst } from '@/utils/summary';
 
@@ -40,10 +40,11 @@ export function SearchScreen() {
       money.transactions.filter((t) => {
         const cat = money.categories.find((x) => x.id === t.categoryId)?.name ?? '';
         const acct = money.accounts.find((x) => x.id === t.accountId)?.name ?? '';
-        return [t.title, t.note ?? '', t.detail ?? '', cat, acct].some((s) => s.toLowerCase().includes(term));
+        const title = transactionTitle(t, money.allAccounts);
+        return [title, t.note ?? '', t.detail ?? '', cat, acct].some((s) => s.toLowerCase().includes(term));
       }),
     );
-  }, [q, money.transactions, money.categories, money.accounts]);
+  }, [q, money.transactions, money.categories, money.accounts, money.allAccounts]);
 
   const total = results.reduce((s, t) => s + (t.type === 'expense' ? t.amount : 0), 0);
   const insight = useMemo(() => {
@@ -112,12 +113,12 @@ export function SearchScreen() {
           </View>
           <ListCard>
             {results.map((t) => {
-              const v = describeTransaction(t, money.categories, money.accounts, { today });
-              const acct = money.accounts.find((a) => a.id === t.accountId)?.name;
+              const v = describeTransaction(t, money.categories, money.allAccounts, { today });
+              const acct = money.allAccounts.find((a) => a.id === t.accountId)?.name;
               return (
                 <TransactionRow
                   key={t.id}
-                  view={{ ...v, subtitle: [weekdayDayMonth(t.date), acct].filter(Boolean).join(' · ') }}
+                  view={{ ...v, subtitle: [dayLabel(t.date, today), acct].filter(Boolean).join(' · ') }}
                   onPress={() => {
                     remember.mutate(q);
                     router.push(`/transactions/${t.id}`);

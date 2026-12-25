@@ -1,5 +1,4 @@
 // Books keep a business's money apart from personal money. An account with no bookId is Personal.
-import type { IconName } from '@/components/icons/paths';
 import type {
   Account,
   Book,
@@ -10,43 +9,13 @@ import type {
   Rupees,
   Transaction,
 } from '@/types/domain';
+import { PERSONAL_BOOK_ID, bookOf } from './categories';
 import { shiftMonth } from './dates';
-import { categoryTotals, inMonth, monthTotals } from './summary';
+import { categoryTotals, inMonth, monthTotals, type Months } from './summary';
 
-export const PERSONAL_BOOK_ID = 'personal';
+export { PERSONAL_BOOK_ID } from './categories';
 export const ALL_BOOKS_ID = 'all';
 export const PERSONAL_BOOK: Book = { id: PERSONAL_BOOK_ID, name: 'Personal', kind: 'personal' };
-
-export interface BusinessCategory {
-  name: string;
-  short: string;
-  icon: IconName;
-  kind: 'expense' | 'income';
-}
-
-/** Added when a user's first business book is created; they stay out of everyone else's lists. */
-export const BUSINESS_CATEGORIES: BusinessCategory[] = [
-  { name: 'Stock purchase', short: 'Stock', icon: 'bag', kind: 'expense' },
-  { name: 'Shop rent', short: 'Rent', icon: 'home', kind: 'expense' },
-  { name: 'Staff salary', short: 'Staff', icon: 'users', kind: 'expense' },
-  { name: 'Utilities', short: 'Utilities', icon: 'bolt', kind: 'expense' },
-  { name: 'Business travel', short: 'Travel', icon: 'car', kind: 'expense' },
-  { name: 'Other business expense', short: 'Other', icon: 'tag', kind: 'expense' },
-  { name: 'Sales', short: 'Sales', icon: 'income', kind: 'income' },
-  { name: 'Services', short: 'Services', icon: 'briefcase', kind: 'income' },
-  { name: 'Other business income', short: 'Other', icon: 'coin', kind: 'income' },
-];
-
-/** The entry-screen chips for a business book, as ids of the categories that exist. */
-export function businessChips(categories: readonly Category[]): { expense: ID[]; income: ID[] } {
-  const ids = (kind: 'expense' | 'income') =>
-    BUSINESS_CATEGORIES.filter((b) => b.kind === kind)
-      .map((b) => categories.find((c) => c.kind === kind && c.name === b.name)?.id)
-      .filter((id): id is ID => !!id);
-  return { expense: ids('expense'), income: ids('income') };
-}
-
-const bookOf = (a: Account): ID => a.bookId ?? PERSONAL_BOOK_ID;
 
 /**
  * The accounts and transactions of one book. A transfer between books shows in both, and is never
@@ -100,7 +69,7 @@ export interface ProfitAndLoss {
 
 export function profitAndLoss(
   transactions: readonly Transaction[],
-  month: MonthKey,
+  month: Months,
   categories: readonly Category[],
 ): ProfitAndLoss {
   const lines = (type: 'income' | 'expense'): ProfitLine[] => {

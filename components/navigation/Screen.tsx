@@ -1,11 +1,16 @@
-import type { ReactNode } from 'react';
+import { useCallback, useRef, type ReactNode } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
+  TextInput,
   View,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -68,9 +73,11 @@ export function Screen({
       : bottom === 'footer'
         ? layout.bottomScrollPad + Math.max(0, insets.bottom - 34)
         : space[40] + insets.bottom;
+  const reveal = useRevealFocused(!!keyboard, bottom === 'footer' ? layout.bottomScrollPad : space[24]);
   const content = [{ paddingTop, paddingBottom, paddingHorizontal: gutter, gap, flexGrow: 1 }, contentStyle];
   const body = scroll ? (
     <ScrollView
+      {...reveal}
       testID={testID}
       style={styles.fill}
       contentContainerStyle={content}
@@ -103,10 +110,42 @@ export function Screen({
   );
   if (!keyboard) return inner;
   return (
-    <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    // Android too: the app draws edge to edge, so the window does not shrink for the keyboard
+    <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
       {inner}
     </KeyboardAvoidingView>
   );
+}
+
+/** On Android, scrolls the field being typed in clear of the keyboard and of a footer above it. */
+function useRevealFocused(enabled: boolean, clearance: number) {
+  const ref = useRef<ScrollView>(null);
+  const innerViewRef = useRef<View>(null!);
+  const offset = useRef(0);
+  const onScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    offset.current = e.nativeEvent.contentOffset.y;
+  }, []);
+  // The keyboard shrinks this view; before that there is nowhere to scroll to
+  const onLayout = useCallback(
+    (e: LayoutChangeEvent) => {
+      // First: a browser has no currentlyFocusedInput
+      if (!enabled || Platform.OS !== 'android' || !Keyboard.isVisible()) return;
+      const viewport = e.nativeEvent.layout.height;
+      const field = TextInput.State.currentlyFocusedInput();
+      if (!field) return;
+      field.measureLayout(
+        innerViewRef.current,
+        (_x, y, _w, h) => {
+          const target = y + h + clearance - viewport;
+          if (target > offset.current) ref.current?.scrollTo({ y: target, animated: true });
+        },
+        // The field is on another screen
+        () => {},
+      );
+    },
+    [enabled, clearance],
+  );
+  return { ref, innerViewRef, onScroll, onLayout, scrollEventThrottle: 16 };
 }
 
 const styles = StyleSheet.create({ fill: { flex: 1 } });

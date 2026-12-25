@@ -1,18 +1,14 @@
 import { create } from 'zustand';
 
 import type { ID, SplitMethod } from '@/types/domain';
+import type { DraftIds } from '@/utils/entry';
 import type { SplitItem } from '@/utils/splits';
 
 export { amountValue, pressKey } from '@/utils/keypad';
 
 /** In-progress Add expense / Add income / Transfer values; restored by Undo (spec §12). */
-export interface EntryDraft {
+export interface EntryDraft extends DraftIds {
   amount: string;
-  categoryId: ID;
-  incomeSourceId: ID;
-  accountId: ID;
-  fromId: ID;
-  toId: ID;
   date?: string;
   note: string;
 }

@@ -14,7 +14,7 @@ export {
   Stepper,
   type ChipOption,
 } from './ui/Controls';
-export { TextField, Keypad, AmountDisplay, type KeypadKey } from './ui/Inputs';
+export { TextField, AmountInput, Keypad, AmountDisplay, type KeypadKey } from './ui/Inputs';
 export {
   IconTile,
   LetterTile,
@@ -37,7 +37,7 @@ export { SegmentedBar, GroupedBarChart, CategoryBars, DailyBars, AreaLineChart }
 export { Screen, useTopPadding } from './navigation/Screen';
 export { TopBar } from './navigation/TopBar';
 export { TabBar, useTabBarHeight } from './navigation/TabBar';
-export { Sheet, ConfirmSheet, useSheet } from './overlays/Sheet';
+export { Sheet, SheetOver, ConfirmSheet, useSheet } from './overlays/Sheet';
 export { ToastHost } from './overlays/Toast';
 export { StickyFooter } from './overlays/StickyFooter';
 export { AppUpdateModal } from './overlays/AppUpdateModal';

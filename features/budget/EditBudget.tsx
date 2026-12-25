@@ -19,18 +19,22 @@ import { useBudgets, useRemoveCategoryBudget, useSetCategoryBudget } from '@/dat
 import { useMoneyData, useScopedHistory, useToday } from '@/features/shared/hooks';
 import { useToastStore } from '@/store/ui';
 import { space } from '@/theme';
+import type { Category, ID, MonthKey } from '@/types/domain';
 import { threeMonthAverage } from '@/utils/budget';
+import { PERSONAL_BOOK_ID, categoriesOf } from '@/utils/categories';
 import { groupIN, inr } from '@/utils/format';
-import { expenseCategoryIds } from '@/utils/summary';
 
-const PICKABLE = ['Food', 'Transport', 'Shopping', 'Bills', 'Health', 'Fun', 'Home', 'Gifts'];
+interface BodyProps {
+  categoryId: ID;
+  month: MonthKey;
+  /** For a new budget: the categories to choose from. */
+  choices?: Category[];
+  setCategoryId: (id: ID) => void;
+}
 
-function Body({ categoryId, setCategoryId }: { categoryId: string; setCategoryId: (id: string) => void }) {
+function Body({ categoryId, month, choices, setCategoryId }: BodyProps) {
   const { close } = useSheet();
-  const params = useLocalSearchParams<{ category: string; month: string }>();
   const { month: current } = useToday();
-  const month = params.month ?? current;
-  const isNew = params.category === 'new';
   const money = useMoneyData('personal');
   const budgets = useBudgets();
   const history = useScopedHistory('personal');
@@ -51,21 +55,15 @@ function Body({ categoryId, setCategoryId }: { categoryId: string; setCategoryId
   const [warn, setWarn] = useState((existing?.warnAtPercent ?? 90) === 90);
   const [custom, setCustom] = useState(false);
   const presets = [base, base + 500, base + 1000];
-  const free = expenseCategoryIds(money.categories, PICKABLE).filter(
-    (id) => !budgets.data?.find((b) => b.month === month)?.categories.some((c) => c.categoryId === id),
-  );
   const cat = money.categories.find((c) => c.id === categoryId);
 
   return (
     <>
-      {isNew ? (
+      {choices ? (
         <ChipGroup
           wrap={false}
           bleed={space[20]}
-          options={free.map((id) => ({
-            value: id,
-            label: money.categories.find((c) => c.id === id)?.short ?? id,
-          }))}
+          options={choices.map((c) => ({ value: c.id, label: c.short }))}
           selected={[categoryId]}
           onChange={([v]) => v && setCategoryId(v)}
         />
@@ -162,21 +160,35 @@ function Body({ categoryId, setCategoryId }: { categoryId: string; setCategoryId
 }
 
 export function EditBudgetSheet() {
-  const { category } = useLocalSearchParams<{ category: string }>();
-  const { categories } = useMoneyData('personal');
-  const [chosenId, setCategoryId] = useState(category === 'new' || !category ? '' : category);
-  // A new budget starts on Health, found by name since ids differ between the demo and the server
-  const categoryId =
-    chosenId ||
-    (
-      categories.find((c) => c.kind === 'expense' && c.short === 'Health') ??
-      categories.find((c) => c.kind === 'expense')
-    )?.id ||
-    '';
+  const params = useLocalSearchParams<{ category: string; month?: string }>();
+  const { month: current } = useToday();
+  const month = params.month ?? current;
+  const isNew = !params.category || params.category === 'new';
+  const { categories, loading } = useMoneyData('personal');
+  const budgets = useBudgets();
+  const [categoryId, setCategoryId] = useState(isNew ? '' : params.category);
+  const planned = budgets.data?.find((b) => b.month === month)?.categories ?? [];
+  const choices = categoriesOf(categories, PERSONAL_BOOK_ID, 'expense').filter(
+    (c) => c.id === categoryId || !planned.some((p) => p.categoryId === c.id),
+  );
+  // A new budget starts on the first category without one, and stays there once it is saved
+  if (!categoryId && choices[0] && !budgets.isPending) setCategoryId(choices[0].id);
   const name = categories.find((c) => c.id === categoryId)?.short ?? '';
   return (
-    <Sheet title={category === 'new' ? 'New budget' : `${name} budget`} label="Edit budget">
-      <Body key={categoryId} categoryId={categoryId} setCategoryId={setCategoryId} />
+    <Sheet title={isNew ? 'New budget' : `${name} budget`} label="Edit budget">
+      {categoryId ? (
+        <Body
+          key={categoryId}
+          categoryId={categoryId}
+          month={month}
+          choices={isNew ? choices : undefined}
+          setCategoryId={setCategoryId}
+        />
+      ) : loading || budgets.isPending ? null : (
+        <Text variant="small" color="muted">
+          Every Personal category has a budget this month. Add a category first, or change a budget you have.
+        </Text>
+      )}
     </Sheet>
   );
 }

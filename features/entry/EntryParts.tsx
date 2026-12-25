@@ -5,7 +5,8 @@ import { useRouter } from 'expo-router';
 import { Icon, IconButton, SegmentedControl, Text, Touchable, type IconName } from '@/components';
 import { hitSlop, iconSize, radius, size, space, useColors } from '@/theme';
 import { useEntryDraftStore } from '@/store/drafts';
-import type { Account, Category } from '@/types/domain';
+import type { Account, Category, ID } from '@/types/domain';
+import { fixDraftIds } from '@/utils/entry';
 
 export type EntryKind = 'expense' | 'income' | 'transfer';
 
@@ -72,7 +73,7 @@ export function EntryPill({
   );
 }
 
-/** Picks the next account in the list (no extra picker UI on the canvas). */
+/** Picks the next account in the list (Add to goal has no picker of its own). */
 export function nextAccount(
   accounts: readonly Account[],
   currentId: string,
@@ -81,10 +82,6 @@ export function nextAccount(
   const list = accounts.filter((a) => !a.archived && a.id !== skip);
   const i = list.findIndex((a) => a.id === currentId);
   return list[(i + 1) % Math.max(1, list.length)];
-}
-
-export function dateLabel(date: string | undefined, today: string): string {
-  return !date || date === today ? 'Today' : 'Yesterday';
 }
 
 const styles = StyleSheet.create({
@@ -103,45 +100,19 @@ const styles = StyleSheet.create({
 });
 
 /**
- * Entry drafts start from the demo's sample ids ('hdfc', 'food'). Against a real account those
- * don't exist, so point any unknown id at the user's first active account or first listed
- * category instead of sending an id the server will reject.
+ * Entry drafts start from the demo's sample ids ('hdfc', 'food'), which a real user doesn't have.
+ * Keeps the draft on accounts and categories that exist, starting in the book on show.
  */
 export function useValidDraftIds(
   accounts: readonly Account[],
   categories: readonly Category[],
-  chipOrder?: { expense: string[]; income: string[] },
-  onlyChips = false,
+  activeBookId?: ID,
 ) {
   const draft = useEntryDraftStore((s) => s.draft);
   const patch = useEntryDraftStore((s) => s.patch);
   useEffect(() => {
-    const live = accounts.filter((a) => !a.archived);
-    if (live.length === 0) return;
-    const known = (id: string) => live.some((a) => a.id === id);
-    const fix: Partial<typeof draft> = {};
-    if (!known(draft.accountId)) fix.accountId = live[0]!.id;
-    if (!known(draft.fromId)) fix.fromId = live[0]!.id;
-    const from = fix.fromId ?? draft.fromId;
-    if (!known(draft.toId) || draft.toId === from) {
-      const other = live.find((a) => a.id !== from) ?? live[0]!;
-      // With a single account there is no other one: writing it again would loop this effect
-      if (other.id !== draft.toId) fix.toId = other.id;
-    }
-    const isKind = (id: string, kind: string) => categories.some((c) => c.id === id && c.kind === kind);
-    const firstOf = (kind: 'expense' | 'income') =>
-      chipOrder?.[kind][0] ?? categories.find((c) => c.kind === kind)?.id;
-    if (
-      categories.length &&
-      (!isKind(draft.categoryId, 'expense') || (onlyChips && !chipOrder?.expense.includes(draft.categoryId)))
-    )
-      fix.categoryId = firstOf('expense');
-    if (
-      categories.length &&
-      (!isKind(draft.incomeSourceId, 'income') ||
-        (onlyChips && !chipOrder?.income.includes(draft.incomeSourceId)))
-    )
-      fix.incomeSourceId = firstOf('income');
-    if (Object.values(fix).some((v) => v !== undefined)) patch(fix);
-  }, [accounts, categories, chipOrder, onlyChips, draft, patch]);
+    const fix = fixDraftIds(draft, accounts, categories, activeBookId);
+    // Writing an unchanged draft again would loop this effect
+    if (Object.keys(fix).length > 0) patch(fix);
+  }, [accounts, categories, activeBookId, draft, patch]);
 }

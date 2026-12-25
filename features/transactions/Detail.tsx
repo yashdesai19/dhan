@@ -18,10 +18,11 @@ import {
   type IconName,
 } from '@/components';
 import { useBudgets } from '@/data/queries';
-import { useMoneyData, useToday } from '@/features/shared/hooks';
+import { useActiveBook, useMoneyData, useToday } from '@/features/shared/hooks';
 import { space } from '@/theme';
 import { budgetStatus } from '@/utils/budget';
-import { time12, weekdayDayMonth } from '@/utils/dates';
+import { bookOf } from '@/utils/categories';
+import { dayLabel, time12 } from '@/utils/dates';
 import { describeTransaction } from '@/utils/describe';
 import { inr, plural } from '@/utils/format';
 
@@ -61,6 +62,7 @@ export function TransactionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { today, month } = useToday();
   const money = useMoneyData('all');
+  const { books, hasBusiness } = useActiveBook();
   const budgets = useBudgets();
   const t = money.transactions.find((x) => x.id === id);
 
@@ -87,6 +89,7 @@ export function TransactionDetailScreen() {
   const cat = money.categories.find((c) => c.id === t.categoryId);
   const acct = money.accounts.find((a) => a.id === t.accountId);
   const to = money.accounts.find((a) => a.id === t.toAccountId);
+  const book = hasBusiness && acct ? books.find((b) => b.id === bookOf(acct)) : undefined;
   const status = budgetStatus(
     budgets.data?.find((b) => b.month === month),
     money.transactions,
@@ -97,7 +100,8 @@ export function TransactionDetailScreen() {
     t.type === 'expense' ? status?.categories.find((c) => c.categoryId === t.categoryId) : undefined;
   const typeLabel = { expense: 'Expense', income: 'Income', transfer: 'Transfer', split: 'Split' }[t.type];
   const typeTone = t.type === 'expense' ? 'expense' : t.type === 'income' ? 'income' : 'neutral';
-  const editable = t.type === 'expense' || t.type === 'income';
+  // A group expense is changed and deleted in its group
+  const editable = t.type !== 'split';
 
   return (
     <Screen gap={space[20]}>
@@ -118,8 +122,8 @@ export function TransactionDetailScreen() {
           size="xl"
           tone={v.tone === 'income' ? 'income' : v.tone === 'primary' ? 'primary' : 'neutral'}
         />
-        <Text variant="profileName" weight="medium" style={styles.heroTitle}>
-          {t.title}
+        <Text variant="profileName" weight="medium" align="center" style={styles.heroTitle}>
+          {v.title}
         </Text>
         <Money
           amount={t.amount}
@@ -139,10 +143,13 @@ export function TransactionDetailScreen() {
           <Row icon="bank" label="Account" value={acct?.name ?? ''} />
         )}
         {t.type === 'transfer' ? <Row icon="cash" label="To" value={to?.name ?? ''} /> : null}
+        {book && t.type !== 'transfer' ? (
+          <Row icon={book.kind === 'business' ? 'briefcase' : 'home'} label="Book" value={book.name} />
+        ) : null}
         <Row
           icon="calendar"
           label="Date"
-          value={`${weekdayDayMonth(t.date)}${t.time ? `, ${time12(t.time)}` : ''}`}
+          value={`${dayLabel(t.date, today)}${t.time ? `, ${time12(t.time)}` : ''}`}
         />
         {t.type === 'split' && t.lentAmount ? (
           <Row icon="users" label="You lent" value={inr(t.lentAmount)} />
