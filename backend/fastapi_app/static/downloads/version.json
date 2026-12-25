@@ -1,5 +1,5 @@
 {
-  "latest_version": "1.2.0",
+  "latest_version": "1.3.0",
   "min_version": "1.0.0",
-  "release_notes": "Smoother in-app updates: from now on, new improvements arrive automatically through this popup."
+  "release_notes": "Business books with their own categories, entries on any date, full editing, quarterly and yearly reports, and monthly repeats."
 }
