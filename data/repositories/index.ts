@@ -13,6 +13,7 @@ const impl: Pick<
   | 'accountsRepo'
   | 'booksRepo'
   | 'categoriesRepo'
+  | 'clientsRepo'
   | 'budgetRepo'
   | 'splitsRepo'
   | 'goalsRepo'
@@ -29,6 +30,7 @@ export const {
   accountsRepo,
   booksRepo,
   categoriesRepo,
+  clientsRepo,
   budgetRepo,
   splitsRepo,
   goalsRepo,
@@ -44,7 +46,9 @@ export { MockError, MOCK_PASSWORD, resetMockData } from './mock';
 export type {
   AccountInput,
   CategoryPatch,
+  NewBill,
   NewCategory,
+  NewClient,
   NewEntry,
   NewGroupExpense,
   NewHolding,

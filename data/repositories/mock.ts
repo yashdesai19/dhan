@@ -13,6 +13,8 @@ import type {
   Category,
   CategoryBudget,
   CategoryKind,
+  Client,
+  ClientBill,
   Goal,
   GoalContribution,
   GroupExpense,
@@ -43,6 +45,12 @@ function closedAccountIds(s: Readonly<DbState>): Set<ID> {
   return new Set(s.accounts.filter((a) => a.bookId && closed.has(a.bookId)).map((a) => a.id));
 }
 
+/** A client with what they have paid, into closed books too, worked out as on the server. */
+function withReceived(c: DbState['clients'][number]): Client {
+  const paid = db.get().transactions.filter((t) => t.type === 'income' && t.clientId === c.id);
+  return { ...c, received: toPaise(paid.reduce((s, t) => s + t.amount, 0)) };
+}
+
 // ---------------------------------------------------------------- reads
 
 export const readRepo = {
@@ -55,6 +63,7 @@ export const readRepo = {
     }),
   books: () => read('books'),
   categories: () => read('categories'),
+  clients: () => simulate(() => db.get().clients.map(withReceived)),
   transactions: () =>
     simulate(() => {
       const s = db.get();
@@ -93,6 +102,7 @@ export interface NewEntry {
   date?: string;
   note?: string;
   title?: string;
+  clientId?: ID;
 }
 
 function nowTime(): string {
@@ -147,6 +157,7 @@ export const transactionsRepo = {
         id: db.id('t'),
         type: 'income',
         title: e.title?.trim() || cat?.short || 'Income',
+        clientId: e.clientId,
         categoryId: e.categoryId,
         accountId: e.accountId,
         amount: e.amount,
@@ -181,7 +192,11 @@ export const transactionsRepo = {
   update: (id: ID, patch: Partial<Omit<Transaction, 'id'>>) =>
     simulate(() => {
       const next = { ...removeTx(id), ...patch, id };
-      return insertTx(next.type === 'transfer' ? next : { ...next, toAccountId: undefined });
+      return insertTx({
+        ...next,
+        toAccountId: next.type === 'transfer' ? next.toAccountId : undefined,
+        clientId: next.type === 'income' ? next.clientId : undefined,
+      });
     }),
 
   remove: (id: ID) => simulate(() => removeTx(id)),
@@ -387,6 +402,91 @@ export const categoriesRepo = {
       const clash = c && !removed ? categoryNamed(c.name, c.kind, bookOf(c), id) : undefined;
       if (c && clash && !clash.removed) throw nameTaken(c.name, c.kind);
       return changeCategory(id, (x) => ({ ...x, removed: removed || undefined }));
+    }),
+};
+
+// ---------------------------------------------------------------- clients
+
+export interface NewClient {
+  name: string;
+  bookId: ID;
+}
+export type NewBill = Omit<ClientBill, 'id'>;
+
+/** A name for a client, unless it is empty or another client of that book has it. */
+function freeClientName({ name, bookId }: NewClient, besides?: ID): string {
+  const trimmed = name.trim();
+  if (!trimmed) throw new MockError('Give the client a name.', 'invalid');
+  const taken = db
+    .get()
+    .clients.some(
+      (c) =>
+        c.id !== besides &&
+        !c.removed &&
+        bookOf(c) === bookId &&
+        c.name.toLowerCase() === trimmed.toLowerCase(),
+    );
+  if (taken) throw new MockError(`You already have a client named '${trimmed}'.`, 'invalid');
+  return trimmed;
+}
+
+function changeClient(id: ID, fn: (c: DbState['clients'][number]) => DbState['clients'][number]): Client {
+  db.update((s) => ({ ...s, clients: s.clients.map((c) => (c.id === id ? fn(c) : c)) }));
+  const client = db.get().clients.find((c) => c.id === id);
+  if (!client) throw new MockError('Client not found.', 'not_found');
+  return withReceived(client);
+}
+
+function checkBill(b: NewBill): NewBill {
+  if (!b.title.trim()) throw new MockError('Say what the bill is for.', 'invalid');
+  if (!(b.amount > 0)) throw new MockError('Enter an amount.', 'invalid');
+  return { title: b.title.trim(), amount: b.amount, date: b.date };
+}
+
+const ownBook = (bookId: ID) => (bookId === PERSONAL_BOOK_ID ? undefined : bookId);
+
+export const clientsRepo = {
+  create: (c: NewClient) =>
+    simulate(() => {
+      const client = { id: db.id('k'), name: freeClientName(c), bookId: ownBook(c.bookId), bills: [] };
+      db.update((s) => ({ ...s, clients: [...s.clients, client] }));
+      return withReceived(client);
+    }),
+  /** A payment is called after its client unless the user wrote something else, so it follows. */
+  update: (id: ID, c: NewClient) =>
+    simulate(() => {
+      const name = freeClientName(c, id);
+      const before = db.get().clients.find((x) => x.id === id)?.name;
+      db.update((s) => ({
+        ...s,
+        transactions: s.transactions.map((t) =>
+          t.clientId === id && t.title === before ? { ...t, title: name } : t,
+        ),
+      }));
+      return changeClient(id, (x) => ({ ...x, name, bookId: ownBook(c.bookId) }));
+    }),
+  setRemoved: (id: ID, removed: boolean) =>
+    simulate(() => {
+      const client = db.get().clients.find((c) => c.id === id);
+      if (client && !removed) freeClientName({ name: client.name, bookId: bookOf(client) }, id);
+      return changeClient(id, (c) => ({ ...c, removed: removed || undefined }));
+    }),
+  addBill: (clientId: ID, b: NewBill) =>
+    simulate(() => {
+      const bill: ClientBill = { id: db.id('i'), ...checkBill(b) };
+      changeClient(clientId, (c) => ({ ...c, bills: [...c.bills, bill] }));
+      return bill;
+    }),
+  updateBill: (clientId: ID, id: ID, b: NewBill) =>
+    simulate(() => {
+      const bill: ClientBill = { id, ...checkBill(b) };
+      changeClient(clientId, (c) => ({ ...c, bills: c.bills.map((x) => (x.id === id ? bill : x)) }));
+      return bill;
+    }),
+  removeBill: (clientId: ID, id: ID) =>
+    simulate(() => {
+      changeClient(clientId, (c) => ({ ...c, bills: c.bills.filter((x) => x.id !== id) }));
+      return id;
     }),
 };
 

@@ -9,6 +9,7 @@ import {
   booksRepo,
   budgetRepo,
   categoriesRepo,
+  clientsRepo,
   goalsRepo,
   netWorthRepo,
   recurringRepo,
@@ -17,8 +18,8 @@ import {
   splitsRepo,
   transactionsRepo,
 } from '@/data/repositories';
-import type { CategoryPatch, RecurringPatch } from '@/data/repositories';
-import type { Category, GroupExpense, MonthKey, Transaction } from '@/types/domain';
+import type { CategoryPatch, NewBill, NewClient, RecurringPatch } from '@/data/repositories';
+import type { Category, Client, GroupExpense, MonthKey, Transaction } from '@/types/domain';
 import { qk, type QueryKeyName } from './keys';
 import { refresh, refreshAccounts, refreshBook, refreshMoney, refreshSplits } from './refresh';
 
@@ -64,6 +65,7 @@ export const useUser = () => useQuery({ queryKey: qk.user, queryFn: readRepo.use
 export const useAccounts = () => useQuery({ queryKey: qk.accounts, queryFn: readRepo.accounts });
 export const useBooks = () => useQuery({ queryKey: qk.books, queryFn: readRepo.books });
 export const useCategories = () => useQuery({ queryKey: qk.categories, queryFn: readRepo.categories });
+export const useClients = () => useQuery({ queryKey: qk.clients, queryFn: readRepo.clients });
 export const useTransactions = () => useQuery({ queryKey: qk.transactions, queryFn: readRepo.transactions });
 export const useBudgets = () => useQuery({ queryKey: qk.budgets, queryFn: readRepo.budgets });
 export const usePeople = () => useQuery({ queryKey: qk.people, queryFn: readRepo.people });
@@ -207,6 +209,49 @@ export function useSetCategoryRemoved() {
   return useMutation({
     mutationFn: (v: { id: string; removed: boolean }) => categoriesRepo.setRemoved(v.id, v.removed),
     onSuccess: () => inv('categories'),
+  });
+}
+
+export function useCreateClient() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: clientsRepo.create,
+    onSuccess: (c) => {
+      // Listed at once, so the entry being added can use it before the list is fetched again
+      qc.setQueryData<Client[]>(qk.clients, (all) => all && [...all.filter((x) => x.id !== c.id), c]);
+      return refresh(qc, 'clients');
+    },
+  });
+}
+/** Payments titled after the client are renamed along with it, so they are fetched again too. */
+export function useUpdateClient() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: (v: { id: string; client: NewClient }) => clientsRepo.update(v.id, v.client),
+    onSuccess: () => inv('clients', 'transactions'),
+  });
+}
+export function useSetClientRemoved() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: (v: { id: string; removed: boolean }) => clientsRepo.setRemoved(v.id, v.removed),
+    onSuccess: () => inv('clients'),
+  });
+}
+/** Bill a client, or correct the bill whose id is given. */
+export function useSaveBill() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: (v: { clientId: string; id?: string; bill: NewBill }) =>
+      v.id ? clientsRepo.updateBill(v.clientId, v.id, v.bill) : clientsRepo.addBill(v.clientId, v.bill),
+    onSuccess: () => inv('clients'),
+  });
+}
+export function useRemoveBill() {
+  const inv = useInvalidate();
+  return useMutation({
+    mutationFn: (v: { clientId: string; id: string }) => clientsRepo.removeBill(v.clientId, v.id),
+    onSuccess: () => inv('clients'),
   });
 }
 

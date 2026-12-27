@@ -22,6 +22,7 @@ import {
   type IconName,
 } from '@/components';
 import { useBudgets, useGroupExpenses, usePeople, useSettlements, useUser } from '@/data/queries';
+import { useBookClients } from '@/features/clients/useBookClients';
 import { BookSwitcher } from '@/features/shared/BookSwitcher';
 import { useActiveBook, useMoneyData, useToday } from '@/features/shared/hooks';
 import { LoadError } from '@/features/shared/LoadError';
@@ -31,6 +32,7 @@ import { useHighlightStore } from '@/store/ui';
 import { iconSize, radius, size, space, useColors, type ColorName } from '@/theme';
 import { PERSONAL_BOOK_ID } from '@/utils/books';
 import { monthBudget } from '@/utils/budget';
+import { clientRows, owedByClients } from '@/utils/clients';
 import { dayMonth, fullDate, monthName } from '@/utils/dates';
 import { describeTransaction } from '@/utils/describe';
 import { inr, plural } from '@/utils/format';
@@ -101,6 +103,40 @@ export function HomeLoading() {
   );
 }
 
+/** An amount somebody owes, and who. */
+function OweTile({
+  label,
+  value,
+  color,
+  sub,
+  onPress,
+}: {
+  label: string;
+  value: number;
+  color: ColorName;
+  sub: string;
+  onPress: () => void;
+}) {
+  const c = useColors();
+  return (
+    <Touchable
+      onPress={onPress}
+      accessibilityLabel={`${label} ${inr(value)} ${sub}`}
+      style={[styles.tile, { backgroundColor: c.surface, borderColor: c.line }]}
+    >
+      <Text variant="meta" color="muted">
+        {label}
+      </Text>
+      <Text variant="heading" tabular color={color}>
+        {inr(value)}
+      </Text>
+      <Text variant="caption" color="muted" numberOfLines={1}>
+        {sub}
+      </Text>
+    </Touchable>
+  );
+}
+
 export function HomeScreen() {
   const c = useColors();
   const router = useRouter();
@@ -111,6 +147,7 @@ export function HomeScreen() {
   const groupExpenses = useGroupExpenses();
   const settlements = useSettlements();
   const people = usePeople();
+  const { here: clients, query: clientsQuery } = useBookClients();
   const { unread } = useNotifications();
   const user = useUser();
   const hideBalances = usePrefsStore((s) => s.hideBalances);
@@ -157,6 +194,11 @@ export function HomeScreen() {
   const { balance, totals, breakdown, budget, pos, owe, owed, recent } = view;
   const joinNames = (xs: string[]) =>
     xs.length <= 2 ? xs.join(', ') : `${xs.slice(0, 2).join(', ')} +${xs.length - 2}`;
+  const owing = clientRows(clients)
+    .filter((r) => r.status.pending > 0)
+    .map((r) => r.client.name);
+  // Not while the list is missing: "nothing pending" could be wrong
+  const showClients = !!clientsQuery.data && (isBusiness || clients.length > 0);
 
   return (
     <Screen
@@ -171,6 +213,7 @@ export function HomeScreen() {
             groupExpenses.refetch(),
             settlements.refetch(),
             people.refetch(),
+            clientsQuery.refetch(),
           ]),
       }}
     >
@@ -323,39 +366,39 @@ export function HomeScreen() {
 
       {isBusiness ? null : (
         <View style={styles.tiles}>
-          {[
-            {
-              label: 'You owe',
-              value: pos.owe,
-              color: 'expense' as ColorName,
-              sub: owe.length ? `to ${joinNames(owe)}` : 'All square',
-            },
-            {
-              label: 'You’re owed',
-              value: pos.owed,
-              color: 'income' as ColorName,
-              sub: owed.length ? `from ${joinNames(owed)}` : 'Nothing pending',
-            },
-          ].map((t) => (
-            <Touchable
-              key={t.label}
-              onPress={() => router.push('/splits')}
-              accessibilityLabel={`${t.label} ${inr(t.value)} ${t.sub}`}
-              style={[styles.tile, { backgroundColor: c.surface, borderColor: c.line }]}
-            >
-              <Text variant="meta" color="muted">
-                {t.label}
-              </Text>
-              <Text variant="heading" tabular color={t.color}>
-                {inr(t.value)}
-              </Text>
-              <Text variant="caption" color="muted" numberOfLines={1}>
-                {t.sub}
-              </Text>
-            </Touchable>
-          ))}
+          <OweTile
+            label="You owe"
+            value={pos.owe}
+            color="expense"
+            sub={owe.length ? `to ${joinNames(owe)}` : 'All square'}
+            onPress={() => router.push('/splits')}
+          />
+          <OweTile
+            label="You’re owed"
+            value={pos.owed}
+            color="income"
+            sub={owed.length ? `from ${joinNames(owed)}` : 'Nothing pending'}
+            onPress={() => router.push('/splits')}
+          />
         </View>
       )}
+      {showClients ? (
+        <View style={styles.tiles}>
+          <OweTile
+            label="Clients owe you"
+            value={owedByClients(clients)}
+            color="income"
+            sub={
+              owing.length
+                ? `from ${joinNames(owing)}`
+                : clients.length
+                  ? 'Nothing pending'
+                  : 'Add who you work for'
+            }
+            onPress={() => router.push('/clients')}
+          />
+        </View>
+      ) : null}
 
       <View style={styles.gap4}>
         <SectionHeader title="Recent" action="See all" onAction={() => router.navigate('/activity')} />

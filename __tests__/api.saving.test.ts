@@ -7,7 +7,7 @@ jest.mock('expo-secure-store', () => ({
 }));
 
 import { setSessionExpiredHandler } from '@/data/api/client';
-import { authRepo, transactionsRepo } from '@/data/api/repositories';
+import { authRepo, clientsRepo, transactionsRepo } from '@/data/api/repositories';
 import { tokens } from '@/data/api/tokens';
 
 type Reply = { status: number; body?: unknown };
@@ -84,6 +84,51 @@ describe('an entry whose answer never came', () => {
     await transactionsRepo.addExpense(entry);
     const [first, second] = saves().map((b) => b.id);
     expect(second).not.toBe(first);
+  });
+});
+
+describe('a client', () => {
+  const sent = (path: string) => calls.filter((c) => c.url.endsWith(path)).map(bodyOf);
+
+  it('isn’t billed twice when the answer to the first try never came', async () => {
+    let online = false;
+    serve((_, init) => {
+      if (!online) throw new TypeError('Network request failed');
+      return json(201, bodyOf({ init }));
+    });
+    const bill = { title: ' Site ', amount: 900.5, date: '2026-09-01' };
+    await expect(clientsRepo.addBill('k1', bill)).rejects.toMatchObject({ code: 'offline' });
+    online = true;
+    await clientsRepo.addBill('k1', bill);
+    const [first, again] = sent('/clients/k1/bills');
+    expect(first).toEqual({ id: again!.id, title: 'Site', amount: '900.5', bill_date: '2026-09-01' });
+    expect(again).toEqual(first);
+  });
+
+  it('is on their payment, and still is when it is deleted and put back', async () => {
+    const wire = { id: 't1', account_id: 'a1', category_id: null, client_id: 'k1', amount: '50.00' };
+    const payment = { ...wire, type: 'income', description: 'Acme', transaction_date: '2026-09-01T10:00:00Z' };
+    serve((url, init) => {
+      if (url.includes('/accounts')) return json(200, [account]);
+      if (url.includes('/categories')) return json(200, []);
+      if (init.method === 'DELETE') return json(204);
+      return json(200, { ...payment, status: 'completed', notes: '' });
+    });
+    await transactionsRepo.addIncome({ amount: 50, accountId: 'a1', categoryId: 'c1', clientId: 'k1' });
+    await transactionsRepo.restore(await transactionsRepo.remove('t1'));
+    expect(saves().map((b) => b.client_id)).toEqual(['k1', 'k1']);
+  });
+
+  it('changes on an entry only when it is asked to', async () => {
+    serve((url, init) =>
+      url.includes('/categories')
+        ? json(200, [])
+        : json(200, { ...saved(init.body ? bodyOf({ init }) : {}), transaction_date: '2026-09-01T10:00:00Z' }),
+    );
+    await transactionsRepo.update('t1', { amount: 5 });
+    await transactionsRepo.update('t1', { clientId: undefined });
+    const patches = calls.filter((c) => c.init.method === 'PATCH').map(bodyOf);
+    expect(patches).toEqual([{ amount: '5' }, { client_id: null }]);
   });
 });
 

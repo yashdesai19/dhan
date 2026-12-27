@@ -7,6 +7,7 @@ import type {
   Book,
   Budget,
   Category,
+  Client,
   Device,
   Goal,
   Group,
@@ -26,6 +27,8 @@ export interface DbState {
   /** Business books only; Personal is implied. */
   books: Book[];
   categories: Category[];
+  /** What each has paid isn't kept here: it is the sum of their entries. */
+  clients: Omit<Client, 'received'>[];
   transactions: Transaction[];
   budgets: Budget[];
   people: Person[];
@@ -49,6 +52,7 @@ function fromSeed(): DbState {
     accounts: seed.accounts,
     books: [],
     categories: seed.categories,
+    clients: [],
     transactions: seed.transactions,
     budgets: seed.budgets,
     people: seed.people,

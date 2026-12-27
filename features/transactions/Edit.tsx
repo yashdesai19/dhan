@@ -21,7 +21,8 @@ import {
   TextField,
   TopBar,
 } from '@/components';
-import { useUpdateTransaction } from '@/data/queries';
+import { useClients, useUpdateTransaction } from '@/data/queries';
+import { ClientPicker } from '@/features/clients/ClientSheet';
 import { AccountSheet } from '@/features/shared/AccountSheet';
 import { CategorySheet } from '@/features/shared/CategorySheet';
 import { DateSheet } from '@/features/shared/DateSheet';
@@ -29,7 +30,7 @@ import { useActiveBook, useMoneyData, useToday } from '@/features/shared/hooks';
 import { LoadError } from '@/features/shared/LoadError';
 import { useToastStore } from '@/store/ui';
 import { space } from '@/theme';
-import type { Account, Category, ID, ISODate, Transaction } from '@/types/domain';
+import type { Account, Category, Client, ID, ISODate, Transaction } from '@/types/domain';
 import { PERSONAL_BOOK_ID } from '@/utils/books';
 import { bookOf, categoriesOf, categoryOptions, isAutoTitle, sameCategoryIn } from '@/utils/categories';
 import { dayLabel, time12 } from '@/utils/dates';
@@ -40,8 +41,9 @@ interface Form {
   type: 'expense' | 'income' | 'transfer';
   amount: string;
   title: string;
-  /** The title is just the category's name, not one the user wrote, so it follows a new category. */
+  /** The title is just the client's or category's name, not one the user wrote, so it follows them. */
   autoTitle: boolean;
+  clientId?: ID;
   categoryId?: ID;
   accountId?: ID;
   toAccountId?: ID;
@@ -49,15 +51,16 @@ interface Form {
   note: string;
 }
 
-type Picker = 'account' | 'to' | 'date' | 'category';
+type Picker = 'account' | 'to' | 'date' | 'category' | 'client';
 
 interface EditFormProps {
   t: Transaction;
   accounts: Account[];
   categories: Category[];
+  clients: Client[];
 }
 
-function EditForm({ t, accounts, categories }: EditFormProps) {
+function EditForm({ t, accounts, categories, clients }: EditFormProps) {
   const router = useRouter();
   const { today } = useToday();
   const { books, hasBusiness } = useActiveBook();
@@ -68,7 +71,8 @@ function EditForm({ t, accounts, categories }: EditFormProps) {
     type: t.type === 'income' || t.type === 'transfer' ? t.type : 'expense',
     amount: cleanAmount(String(t.amount)),
     title: t.title,
-    autoTitle: isAutoTitle(t.title, original),
+    autoTitle: isAutoTitle(t.title, original) || t.title === clients.find((c) => c.id === t.clientId)?.name,
+    clientId: t.clientId,
     categoryId: t.categoryId,
     accountId: t.accountId,
     toAccountId: t.toAccountId,
@@ -93,9 +97,18 @@ function EditForm({ t, accounts, categories }: EditFormProps) {
   const own = original?.kind === kind && bookId === bookWith(t.accountId) ? original : undefined;
   const choices = own && !offered.includes(own) ? [own, ...offered] : offered;
   const category = choices.find((c) => c.id === form.categoryId);
+  const clientFor = (type: Form['type']) =>
+    type === 'income' ? clients.find((c) => c.id === form.clientId) : undefined;
+  const client = clientFor(form.type);
+  const offersClient =
+    !!client ||
+    (kind === 'income' &&
+      (books.find((b) => b.id === bookId)?.kind === 'business' || clients.some((c) => !c.removed)));
 
   const chooseCategory = (c: Category) =>
-    patch({ categoryId: c.id, ...(form.autoTitle ? { title: c.short } : null) });
+    patch({ categoryId: c.id, ...(form.autoTitle && !client ? { title: c.short } : null) });
+  const chooseClient = (c?: Client) =>
+    patch({ clientId: c?.id, ...(form.autoTitle ? { title: c?.name ?? category?.short ?? '' } : null) });
 
   /** Another type or book has its own categories: keep the one of the same name, or ask for one. */
   const move = (next: Partial<Pick<Form, 'type' | 'accountId'>>) => {
@@ -104,7 +117,8 @@ function EditForm({ t, accounts, categories }: EditFormProps) {
     const back = original?.kind === type && book === bookWith(t.accountId) ? original : undefined;
     const same =
       type === 'transfer' ? undefined : (sameCategoryIn(categories, form.categoryId, book, type) ?? back);
-    patch({ ...next, categoryId: same?.id, ...(same && form.autoTitle ? { title: same.short } : null) });
+    const title = clientFor(type)?.name ?? same?.short;
+    patch({ ...next, categoryId: same?.id, ...(title && form.autoTitle ? { title } : null) });
   };
 
   const save = () => {
@@ -133,7 +147,12 @@ function EditForm({ t, accounts, categories }: EditFormProps) {
               ...common,
               type: form.type,
               categoryId: category?.id,
-              title: form.title.trim() || category?.short || (kind === 'income' ? 'Income' : 'Expense'),
+              clientId: client?.id,
+              title:
+                form.title.trim() ||
+                client?.name ||
+                category?.short ||
+                (kind === 'income' ? 'Income' : 'Expense'),
             },
       },
       {
@@ -152,6 +171,8 @@ function EditForm({ t, accounts, categories }: EditFormProps) {
       <DateSheet value={form.date} onPick={(date) => patch({ date })} onClosed={closed} />
     ) : picking === 'category' ? (
       <CategorySheet kind={kind} bookId={bookId} onSaved={chooseCategory} onClosed={closed} />
+    ) : picking === 'client' ? (
+      <ClientPicker value={client?.id} bookId={bookId} onPick={chooseClient} onClosed={closed} />
     ) : picking === 'to' ? (
       <AccountSheet
         title="Moved to"
@@ -234,7 +255,7 @@ function EditForm({ t, accounts, categories }: EditFormProps) {
               label={kind === 'income' ? 'Source' : 'Merchant'}
               value={form.title}
               onChangeText={(title) => patch({ title, autoTitle: !title.trim() })}
-              placeholder={category?.short}
+              placeholder={client?.name ?? category?.short}
             />
             <View style={styles.gap10}>
               <SectionLabel>{kind === 'income' ? 'Income source' : 'Category'}</SectionLabel>
@@ -264,6 +285,14 @@ function EditForm({ t, accounts, categories }: EditFormProps) {
                 icon="bank"
                 onPress={() => setPicking('account')}
               />
+              {offersClient ? (
+                <SelectRow
+                  label="Client"
+                  value={client?.name ?? 'None'}
+                  icon="user"
+                  onPress={() => setPicking('client')}
+                />
+              ) : null}
               {dateRow}
             </ListCard>
           </>
@@ -286,7 +315,9 @@ function EditForm({ t, accounts, categories }: EditFormProps) {
 
 export function EditTransactionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { accounts, categories, transactions, loading, error, refetch } = useMoneyData('all');
+  const { accounts, categories, transactions, loading: loadingMoney, error, refetch } = useMoneyData('all');
+  const clients = useClients();
+  const loading = loadingMoney || clients.isPending;
   const t = transactions.find((x) => x.id === id);
   // A group expense is changed in its group, which works out everyone's share
   if (loading || !t || t.type === 'split')
@@ -306,7 +337,9 @@ export function EditTransactionScreen() {
         )}
       </Screen>
     );
-  return <EditForm key={t.id} t={t} accounts={accounts} categories={categories} />;
+  return (
+    <EditForm key={t.id} t={t} accounts={accounts} categories={categories} clients={clients.data ?? []} />
+  );
 }
 
 const styles = StyleSheet.create({

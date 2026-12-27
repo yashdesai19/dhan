@@ -4,8 +4,10 @@ import uuid
 
 import httpx
 import pytest
+from sqlalchemy import func, select
 
 from fastapi_app.db.session import AsyncSessionLocal
+from fastapi_app.models.client import Client
 from fastapi_app.models.user import User
 
 PASSWORD = "SecurePassword123!"
@@ -24,6 +26,26 @@ async def _register(client: httpx.AsyncClient, name: str) -> tuple[dict, dict]:
 async def _user_row(user_id: str) -> User | None:
     async with AsyncSessionLocal() as session:
         return await session.get(User, uuid.UUID(user_id))
+
+
+async def _add_client(client: httpx.AsyncClient, headers: dict) -> None:
+    """Give them a client who was billed and has paid."""
+    account = (await client.get("/accounts", headers=headers)).json()[0]
+    who = (await client.post("/clients", headers=headers, json={"name": "Acme"})).json()
+    bill = {"title": "Website", "amount": "900", "bill_date": "2026-12-01"}
+    resp = await client.post(f"/clients/{who['id']}/bills", headers=headers, json=bill)
+    assert resp.status_code == 201, resp.text
+    income = {"account_id": account["id"], "type": "income", "amount": "500"}
+    resp = await client.post(
+        "/transactions", headers=headers, json={**income, "client_id": who["id"]}
+    )
+    assert resp.json()["client_id"] == who["id"], resp.text
+
+
+async def _clients_left(user_id: str) -> int:
+    async with AsyncSessionLocal() as session:
+        query = select(func.count(Client.id)).where(Client.user_id == uuid.UUID(user_id))
+        return (await session.execute(query)).scalar_one()
 
 
 @pytest.mark.asyncio
@@ -51,10 +73,12 @@ async def test_solo_user_is_erased(async_client: httpx.AsyncClient) -> None:
     assert tx.status_code in (200, 201), tx.text
     grp = await async_client.post("/groups", headers=headers, json={"name": "Just me"})
     assert grp.status_code == 201, grp.text
+    await _add_client(async_client, headers)
 
     resp = await async_client.post("/auth/me/delete", headers=headers, json={"password": PASSWORD})
     assert resp.status_code == 200, resp.text
     assert await _user_row(user["id"]) is None
+    assert await _clients_left(user["id"]) == 0
     login = await async_client.post(
         "/auth/login", json={"email": user["email"], "password": PASSWORD}
     )
@@ -81,6 +105,7 @@ async def test_shared_group_member_becomes_anonymous(async_client: httpx.AsyncCl
         json={"group_id": grp_id, "title": "Rent", "amount": "1000.00", "split_type": "equal"},
     )
     assert split.status_code == 201, split.text
+    await _add_client(async_client, h_gone)
 
     resp = await async_client.post("/auth/me/delete", headers=h_gone, json={"password": PASSWORD})
     assert resp.status_code == 200, resp.text
@@ -89,6 +114,7 @@ async def test_shared_group_member_becomes_anonymous(async_client: httpx.AsyncCl
     assert row is not None
     assert row.status == "disabled"
     assert row.name == "Deleted user"
+    assert await _clients_left(gone["id"]) == 0
     assert gone["email"] not in row.email
     assert (await async_client.get("/auth/me", headers=h_gone)).status_code in (401, 403)
 

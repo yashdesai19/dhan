@@ -26,6 +26,7 @@ the app starts collecting something new (analytics, crash reports, push), update
 > • Recurring payments and subscriptions, so nothing surprises you
 > • Reports and net worth: spending by category, month over month, assets and liabilities
 > • Business books to keep business and personal money apart
+> • Clients: what you billed each one, what they paid and what is still pending
 > • Export to PDF or Excel
 > • App lock with fingerprint or face unlock, and hide balances with one tap
 >
@@ -54,8 +55,8 @@ Data shared with third parties: **No** (hosting providers acting for us don't co
 |---|---|---|---|
 | Personal info → Name | Yes | App functionality, Account management | Required |
 | Personal info → Email address | Yes | App functionality, Account management | Required |
-| Financial info → Other financial info (balances, transactions, budgets) | Yes | App functionality | Required |
-| App activity → Other user-generated content (DHAN AI questions) | Yes | App functionality | Optional |
+| Financial info → Other financial info (balances, transactions, budgets, client bills) | Yes | App functionality | Required |
+| App activity → Other user-generated content (DHAN AI questions, client names) | Yes | App functionality | Optional |
 
 Not collected: location, contacts, SMS, photos, files, device IDs, crash logs, analytics,
 purchase history, payment info, health, audio. Biometric unlock is handled by Android; DHAN

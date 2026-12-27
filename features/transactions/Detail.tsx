@@ -17,7 +17,7 @@ import {
   TopBar,
   type IconName,
 } from '@/components';
-import { useBudgets } from '@/data/queries';
+import { useBudgets, useClients } from '@/data/queries';
 import { useActiveBook, useMoneyData, useToday } from '@/features/shared/hooks';
 import { space } from '@/theme';
 import { monthBudget } from '@/utils/budget';
@@ -31,11 +31,13 @@ function Row({
   label,
   value,
   muted,
+  onPress,
 }: {
   icon: IconName;
   label: string;
   value: string;
   muted?: boolean;
+  onPress?: () => void;
 }) {
   return (
     <ListRow
@@ -52,6 +54,8 @@ function Row({
           {value}
         </Text>
       }
+      chevron={!!onPress}
+      onPress={onPress}
       accessibilityLabel={`${label}, ${value}`}
     />
   );
@@ -64,6 +68,7 @@ export function TransactionDetailScreen() {
   const money = useMoneyData('all');
   const { books, hasBusiness } = useActiveBook();
   const budgets = useBudgets();
+  const clients = useClients().data;
   const t = money.transactions.find((x) => x.id === id);
 
   if (!money.loading && !t) {
@@ -89,6 +94,7 @@ export function TransactionDetailScreen() {
   const cat = money.categories.find((c) => c.id === t.categoryId);
   const acct = money.accounts.find((a) => a.id === t.accountId);
   const to = money.accounts.find((a) => a.id === t.toAccountId);
+  const client = clients?.find((c) => c.id === t.clientId);
   const book = hasBusiness && acct ? books.find((b) => b.id === bookOf(acct)) : undefined;
   const itsMonth = monthOf(t.date);
   const status = monthBudget(budgets.data, money.transactions, itsMonth, today);
@@ -142,6 +148,14 @@ export function TransactionDetailScreen() {
         {t.type === 'transfer' ? <Row icon="cash" label="To" value={to?.name ?? ''} /> : null}
         {book && t.type !== 'transfer' ? (
           <Row icon={book.kind === 'business' ? 'briefcase' : 'home'} label="Book" value={book.name} />
+        ) : null}
+        {client ? (
+          <Row
+            icon="user"
+            label="Client"
+            value={client.name}
+            onPress={() => router.push(`/clients/${client.id}`)}
+          />
         ) : null}
         <Row
           icon="calendar"

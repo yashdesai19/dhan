@@ -19,6 +19,9 @@ class TransactionBase(BaseModel):
         default=None, description="Destination account ID (required for transfers)"
     )
     category_id: uuid.UUID | None = Field(default=None, description="Category ID (optional)")
+    client_id: uuid.UUID | None = Field(
+        default=None, description="Client who paid it (kept for income only)"
+    )
     amount: Decimal = Field(
         ...,
         gt=Decimal("0.00"),
@@ -85,6 +88,8 @@ class TransactionUpdate(BaseModel):
     destination_account_id: uuid.UUID | None = None
     # Sending null leaves the entry without a category; leaving it out changes nothing
     category_id: uuid.UUID | None = None
+    # The same goes for the client
+    client_id: uuid.UUID | None = None
     amount: Decimal | None = Field(default=None, gt=Decimal("0.00"), le=MAX_MONEY)
     type: str | None = None
     description: str | None = Field(default=None, max_length=255)
@@ -126,6 +131,7 @@ class TransactionResponse(BaseModel):
     account_id: uuid.UUID
     destination_account_id: uuid.UUID | None = None
     category_id: uuid.UUID | None = None
+    client_id: uuid.UUID | None = None
     amount: Decimal
     type: str
     description: str

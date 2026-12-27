@@ -3,6 +3,7 @@ export const qk = {
   accounts: ['accounts'],
   books: ['books'],
   categories: ['categories'],
+  clients: ['clients'],
   transactions: ['transactions'],
   budgets: ['budgets'],
   people: ['people'],

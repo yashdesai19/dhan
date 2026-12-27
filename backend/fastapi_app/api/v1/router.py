@@ -9,6 +9,7 @@ from fastapi_app.api.v1.endpoints import (
     books,
     budgets,
     categories,
+    clients,
     goals,
     health,
     net_worth,
@@ -24,6 +25,7 @@ api_v1_router.include_router(auth.router)
 api_v1_router.include_router(accounts.router)
 api_v1_router.include_router(books.router)
 api_v1_router.include_router(categories.router)
+api_v1_router.include_router(clients.router)
 api_v1_router.include_router(transactions.router)
 api_v1_router.include_router(budgets.router)
 api_v1_router.include_router(splits.groups_router)

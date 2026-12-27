@@ -8,6 +8,8 @@ import type {
   Budget,
   Category,
   CategoryBudget,
+  Client,
+  ClientBill,
   Device,
   GoalContribution,
   GroupExpense,
@@ -30,7 +32,9 @@ import { sumShares, toPaise } from '@/utils/splits';
 import {
   isLoanType,
   type CategoryPatch,
+  type NewBill,
   type NewCategory,
+  type NewClient,
   type NewHolding,
   type NewRecurring,
   type RecurringPatch,
@@ -45,6 +49,8 @@ import {
   toAsset,
   toBook,
   toCategory,
+  toClient,
+  toClientBill,
   toGoal,
   toGroup,
   toGroupExpense,
@@ -60,6 +66,8 @@ import {
   type WireBook,
   type WireBudget,
   type WireCategory,
+  type WireClient,
+  type WireClientBill,
   type WireGoal,
   type WireGroup,
   type WireLiability,
@@ -116,7 +124,7 @@ const RETRY_MS = 10 * 60_000;
 const unanswered = new Map<string, { id: string; at: number }>();
 
 /**
- * Saves something that moves money. When no answer comes (no connection, or a server that is still
+ * Saves something that must not count twice. When no answer comes (no connection, or a server that is still
  * waking up) it may have been saved all the same, so the next try is sent under the same id and the
  * server records it once. `body` must not hold the time of day, or no two tries would be alike.
  */
@@ -271,6 +279,7 @@ export const readRepo = {
   books: async (): Promise<Book[]> =>
     (await api.get<WireBook[]>('/books?include_archived=true')).map(toBook),
   categories: fetchCategories,
+  clients: async (): Promise<Client[]> => (await api.get<WireClient[]>('/clients')).map(toClient),
   transactions: fetchTransactions,
   budgets: fetchBudgets,
   people: async () => (await api.get<WirePerson[]>('/people')).map(toPerson),
@@ -313,6 +322,7 @@ export interface NewEntry {
   date?: string;
   note?: string;
   title?: string;
+  clientId?: ID;
 }
 
 function nowTime(): string {
@@ -356,6 +366,7 @@ async function addEntry(type: 'expense' | 'income', e: NewEntry): Promise<Transa
         account_id: validAccount.id,
         // One the server doesn't have (from an old copy on the phone) must not lose the entry
         category_id: category?.id ?? null,
+        client_id: e.clientId ?? null,
         amount: String(e.amount),
         type,
         description: e.title?.trim() || category?.short || (type === 'income' ? 'Income' : 'Expense'),
@@ -409,6 +420,7 @@ export const transactionsRepo = {
     // Given but empty means clear it
     if ('note' in patch) body.notes = patch.note ?? '';
     if ('categoryId' in patch) body.category_id = patch.categoryId || null;
+    if ('clientId' in patch) body.client_id = patch.clientId || null;
     if (patch.accountId !== undefined) body.account_id = patch.accountId;
     if (patch.toAccountId !== undefined) body.destination_account_id = patch.toAccountId;
     if (patch.date !== undefined || patch.time !== undefined) {
@@ -431,6 +443,7 @@ export const transactionsRepo = {
         account_id: t.accountId,
         destination_account_id: t.type === 'transfer' ? t.toAccountId : null,
         category_id: t.type === 'transfer' ? null : (t.categoryId ?? null),
+        client_id: t.clientId ?? null,
         amount: String(t.amount),
         type: t.type === 'split' ? 'expense' : t.type,
         description: t.title,
@@ -510,6 +523,36 @@ export const categoriesRepo = {
   },
   setRemoved: async (id: ID, removed: boolean): Promise<Category> =>
     toCategory(await api.patch<WireCategory>(`/categories/${id}`, { is_active: !removed })),
+};
+
+// ---------------------------------------------------------------- clients
+
+function clientBody(c: NewClient) {
+  if (!c.name.trim()) throw new ApiError('Give the client a name.', 'invalid');
+  return { name: c.name.trim(), book_id: c.bookId === PERSONAL_BOOK_ID ? null : c.bookId };
+}
+
+function billBody(b: NewBill) {
+  if (!b.title.trim()) throw new ApiError('Say what the bill is for.', 'invalid');
+  requireAmount(b.amount);
+  return { title: b.title.trim(), amount: String(b.amount), bill_date: b.date };
+}
+
+export const clientsRepo = {
+  create: async (c: NewClient): Promise<Client> =>
+    toClient(await postOnce<WireClient>('/clients', clientBody(c))),
+  update: async (id: ID, c: NewClient): Promise<Client> =>
+    toClient(await api.patch<WireClient>(`/clients/${id}`, clientBody(c))),
+  setRemoved: async (id: ID, removed: boolean): Promise<Client> =>
+    toClient(await api.patch<WireClient>(`/clients/${id}`, { archived: removed })),
+  addBill: async (clientId: ID, b: NewBill): Promise<ClientBill> =>
+    toClientBill(await postOnce<WireClientBill>(`/clients/${clientId}/bills`, billBody(b))),
+  updateBill: async (clientId: ID, id: ID, b: NewBill): Promise<ClientBill> =>
+    toClientBill(await api.patch<WireClientBill>(`/clients/${clientId}/bills/${id}`, billBody(b))),
+  removeBill: async (clientId: ID, id: ID): Promise<ID> => {
+    await api.del(`/clients/${clientId}/bills/${id}`);
+    return id;
+  },
 };
 
 // ---------------------------------------------------------------- budget

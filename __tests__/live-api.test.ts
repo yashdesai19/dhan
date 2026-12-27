@@ -78,4 +78,41 @@ run('live API: a new user from sign-up to transactions', () => {
     const t = await repos.transactionsRepo.addTransfer({ amount: 50, fromId: from!.id, toId: bank.id });
     expect(t.type).toBe('transfer');
   });
+
+  it('bills a client of a business and records what they pay', async () => {
+    const { booksRepo, clientsRepo, readRepo, transactionsRepo } = repos;
+    const book = await booksRepo.create('Studio');
+    const till = (await readRepo.accounts()).find((a) => a.bookId === book.id)!;
+    const categoryId = (await readRepo.categories()).find((c) => c.bookId === book.id && c.kind === 'income')!.id;
+    const acme = await clientsRepo.create({ name: 'Acme', bookId: book.id });
+    const now = async () => (await readRepo.clients()).find((c) => c.id === acme.id)!;
+    expect(await now()).toEqual({ id: acme.id, name: 'Acme', bookId: book.id, bills: [], received: 0 });
+
+    const site = await clientsRepo.addBill(acme.id, { title: 'Site', amount: 900.5, date: '2026-11-01' });
+    const app = await clientsRepo.addBill(acme.id, { title: 'App', amount: 100, date: '2026-10-01' });
+    await clientsRepo.updateBill(acme.id, app.id, { title: 'App', amount: 150, date: '2026-10-02' });
+    expect((await now()).bills).toEqual([{ id: app.id, title: 'App', amount: 150, date: '2026-10-02' }, site]);
+    await clientsRepo.removeBill(acme.id, app.id);
+
+    const pay = { amount: 400, categoryId, accountId: till.id, clientId: acme.id, title: 'Acme' };
+    const paid = await transactionsRepo.addIncome(pay);
+    expect(paid).toMatchObject({ clientId: acme.id, title: 'Acme' });
+    expect(await now()).toMatchObject({ received: 400, bills: [site] });
+
+    // Changed, deleted and put back, it stays the client's
+    await transactionsRepo.update(paid.id, { amount: 300 });
+    const back = await transactionsRepo.restore(await transactionsRepo.remove(paid.id));
+    expect(back).toMatchObject({ clientId: acme.id, amount: 300 });
+    await clientsRepo.update(acme.id, { name: 'Acme Ltd', bookId: book.id });
+    expect((await readRepo.transactions()).find((t) => t.id === back.id)?.title).toBe('Acme Ltd');
+    await transactionsRepo.update(back.id, { clientId: undefined });
+    expect((await now()).received).toBe(0);
+
+    expect((await clientsRepo.setRemoved(acme.id, true)).removed).toBe(true);
+    const again = clientsRepo.create({ name: 'acme ltd', bookId: book.id });
+    await expect(again).resolves.toMatchObject({ name: 'acme ltd' });
+    await expect(clientsRepo.setRemoved(acme.id, false)).rejects.toMatchObject({
+      message: "You already have a client named 'Acme Ltd'.",
+    });
+  });
 });

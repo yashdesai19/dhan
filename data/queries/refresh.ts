@@ -10,12 +10,13 @@ export const refresh = (qc: QueryClient, ...keys: QueryKeyName[]) =>
 
 /**
  * After an entry changes. Pass every date it had or has: one in an earlier month also changes the
- * closed months in Reports and Budget, which are fetched separately.
+ * closed months in Reports and Budget, which are fetched separately. What clients have paid is the
+ * sum of their entries.
  */
 export function refreshMoney(qc: QueryClient, ...dates: (string | undefined)[]) {
   const current = monthOf(today());
   const past = dates.some((d) => !!d && monthOf(d) < current);
-  return refresh(qc, 'transactions', 'accounts', ...(past ? (['history'] as const) : []));
+  return refresh(qc, 'transactions', 'accounts', 'clients', ...(past ? (['history'] as const) : []));
 }
 
 /** After a group expense comes or goes: the one you paid is an entry in your account too. */

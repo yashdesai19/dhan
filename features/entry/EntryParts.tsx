@@ -65,7 +65,7 @@ export function EntryPill({
       style={[styles.pill, { backgroundColor: c.surface, borderColor: c.line }]}
     >
       {icon ? <Icon name={icon} size={iconSize.md} color="primary" strokeWidth={1.8} /> : null}
-      <Text variant="meta" weight="medium">
+      <Text variant="meta" weight="medium" numberOfLines={1} style={styles.pillText}>
         {label}
       </Text>
       {chevron ? <Icon name="chevD" size={iconSize.sm} color="muted" strokeWidth={2} /> : null}
@@ -96,7 +96,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space[6],
+    maxWidth: '100%',
   },
+  pillText: { flexShrink: 1 },
 });
 
 /**

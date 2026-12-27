@@ -56,7 +56,7 @@ function EditBook({ book }: { book: Book }) {
         tone="neutral"
         title={`Close ${book.name}?`}
         body={
-          'Its accounts and entries leave your lists, totals and reports. Nothing is deleted: open it again whenever you like.' +
+          'Its accounts, entries and clients leave your lists, totals and reports. Nothing is deleted: open it again whenever you like.' +
           (left > 0 ? ` It still holds ${inr(left)}, which stops counting in your balance.` : '')
         }
         confirmLabel="Close book"

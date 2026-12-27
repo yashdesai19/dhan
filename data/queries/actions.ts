@@ -6,12 +6,13 @@ import {
   accountsRepo,
   booksRepo,
   categoriesRepo,
+  clientsRepo,
   goalsRepo,
   recurringRepo,
   splitsRepo,
   transactionsRepo,
 } from '@/data/repositories';
-import type { GroupExpense, ID, Transaction } from '@/types/domain';
+import type { ClientBill, GroupExpense, ID, Transaction } from '@/types/domain';
 import { refresh, refreshAccounts, refreshBook, refreshMoney, refreshSplits } from './refresh';
 
 /** Undo can be tried again after it failed halfway: what is already gone needs no removing. */
@@ -62,6 +63,14 @@ export const undo = {
   removedCategory: async (qc: QueryClient, id: ID) => {
     await categoriesRepo.setRemoved(id, false);
     await refresh(qc, 'categories');
+  },
+  removedClient: async (qc: QueryClient, id: ID) => {
+    await clientsRepo.setRemoved(id, false);
+    await refresh(qc, 'clients');
+  },
+  removedBill: async (qc: QueryClient, clientId: ID, bill: ClientBill) => {
+    await clientsRepo.addBill(clientId, bill);
+    await refresh(qc, 'clients');
   },
   goalContribution: async (qc: QueryClient, goalId: ID, contributionId: ID) => {
     await goalsRepo.removeContribution(goalId, contributionId).catch(unlessGone);

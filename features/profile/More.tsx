@@ -19,10 +19,12 @@ import {
 import type { IconName } from '@/components/icons/paths';
 import { LEGAL_URL } from '@/data/api/config';
 import { useUser } from '@/data/queries';
+import { useBookClients } from '@/features/clients/useBookClients';
 import { useSplits } from '@/features/splits/useSplits';
 import { useMoneyData } from '@/features/shared/hooks';
 import { useNotifications } from '@/features/shared/useNotifications';
 import { iconSize, radius, space, useColors } from '@/theme';
+import { owedByClients } from '@/utils/clients';
 import { FEATURES } from '@/utils/features';
 import { inr } from '@/utils/format';
 
@@ -73,6 +75,7 @@ export function MoreScreen() {
   const { unread } = useNotifications();
   const accounts = useMemo(() => money.accounts.filter((a) => !a.archived).length, [money.accounts]);
   const net = splits.overall.net;
+  const pending = owedByClients(useBookClients().open);
 
   return (
     <Screen top="tab" bottom="tabs" gap={space[20]}>
@@ -129,6 +132,13 @@ export function MoreScreen() {
             title: 'Business books',
             subtitle: 'Keep business and personal apart',
             href: '/books',
+          },
+          {
+            icon: 'user',
+            title: 'Clients',
+            subtitle: 'Who still has to pay',
+            href: '/clients',
+            trailing: pending ? <Pill label={inr(pending)} tone="income" small /> : undefined,
           },
           { icon: 'tag', title: 'Categories', href: '/categories' },
           {

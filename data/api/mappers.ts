@@ -8,6 +8,8 @@ import type {
   AssetKind,
   Book,
   Category,
+  Client,
+  ClientBill,
   Goal,
   Group,
   GroupExpense,
@@ -77,6 +79,21 @@ export interface WireTransaction {
   status: string;
   is_recurring?: boolean;
   split_expense_id?: string | null;
+  client_id?: string | null;
+}
+export interface WireClientBill {
+  id: string;
+  title: string;
+  amount: string;
+  bill_date: string;
+}
+export interface WireClient {
+  id: string;
+  name: string;
+  book_id: string | null;
+  archived: boolean;
+  bills: WireClientBill[];
+  received: string;
 }
 export interface WireBudget {
   id: string;
@@ -311,12 +328,28 @@ export function toTransaction(t: WireTransaction, categories: Map<string, Catego
     categoryId: t.category_id ?? undefined,
     accountId: t.account_id,
     toAccountId: t.destination_account_id ?? undefined,
+    clientId: t.client_id ?? undefined,
     amount: num(t.amount),
     date,
     time,
     note: t.notes || undefined,
     // Added by a payment that repeats
     repeats: t.is_recurring ? 'monthly' : 'never',
+  };
+}
+
+export function toClientBill(b: WireClientBill): ClientBill {
+  return { id: b.id, title: b.title, amount: num(b.amount), date: b.bill_date };
+}
+
+export function toClient(c: WireClient): Client {
+  return {
+    id: c.id,
+    name: c.name,
+    bookId: c.book_id ?? undefined,
+    removed: c.archived || undefined,
+    bills: c.bills.map(toClientBill),
+    received: num(c.received),
   };
 }
 

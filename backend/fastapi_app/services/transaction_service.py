@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi_app.core.periods import assume_local
 from fastapi_app.models.account import Account
 from fastapi_app.models.category import Category
+from fastapi_app.models.client import Client
 from fastapi_app.models.transaction import Transaction
 from fastapi_app.schemas.transaction import TransactionCreate, TransactionUpdate
 from fastapi_app.services.book_service import in_open_book
@@ -137,6 +138,17 @@ async def _validate_category(
         )
 
 
+async def _validate_client(
+    db: AsyncSession, user_id: uuid.UUID, client_id: uuid.UUID | None
+) -> None:
+    """Verify that a client is one of the user's own."""
+    if client_id is None:
+        return
+    query = select(Client.id).where(Client.id == client_id, Client.user_id == user_id)
+    if (await db.execute(query)).first() is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Client not found.")
+
+
 async def create_transaction(
     db: AsyncSession,
     user_id: uuid.UUID,
@@ -168,6 +180,9 @@ async def create_transaction(
 
     # Validate category accessibility
     await _validate_category(db, user_id, data.category_id)
+    # Only income comes from a client
+    client_id = data.client_id if clean_type == "income" else None
+    await _validate_client(db, user_id, client_id)
 
     # Financial operations under database transaction
     await _lock_accounts(db, user_id, data.account_id, data.destination_account_id)
@@ -214,6 +229,7 @@ async def create_transaction(
         account_id=data.account_id,
         destination_account_id=dest_account_id,
         category_id=data.category_id,
+        client_id=client_id,
         amount=data.amount,
         type=clean_type,
         description=data.description,
@@ -425,6 +441,12 @@ async def update_transaction(
     if "category_id" in data.model_fields_set:
         await _validate_category(db, user_id, data.category_id)
         tx.category_id = data.category_id
+
+    if tx.type != "income":
+        tx.client_id = None
+    elif "client_id" in data.model_fields_set:
+        await _validate_client(db, user_id, data.client_id)
+        tx.client_id = data.client_id
 
     if data.description is not None:
         tx.description = data.description

@@ -6,6 +6,7 @@ from fastapi_app.models.ai import AIConversation, AIMessage
 from fastapi_app.models.book import Book
 from fastapi_app.models.budget import Budget
 from fastapi_app.models.category import Category
+from fastapi_app.models.client import Client, ClientBill
 from fastapi_app.models.goal import Goal, GoalContribution
 from fastapi_app.models.health import SystemCheck
 from fastapi_app.models.net_worth import Asset, Liability, NetWorthSnapshot
@@ -23,6 +24,8 @@ __all__ = [
     "Account",
     "Book",
     "Category",
+    "Client",
+    "ClientBill",
     "Transaction",
     "Budget",
     "SplitGroup",

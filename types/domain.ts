@@ -92,6 +92,8 @@ export interface Transaction {
   groupId?: ID;
   groupExpenseId?: ID;
   lentAmount?: Rupees;
+  /** For income: the client who paid it. */
+  clientId?: ID;
   receiptUri?: string;
   repeats: 'never' | 'monthly';
 }
@@ -169,6 +171,27 @@ export interface Goal {
   targetDate: ISODate;
   createdAt: ISODate;
   contributions: GoalContribution[];
+}
+
+/** What a client was billed for work. It is not income: that comes with the payment. */
+export interface ClientBill {
+  id: ID;
+  title: string;
+  amount: Rupees;
+  date: ISODate;
+}
+
+/** Someone the user bills for work. What they pay is an income entry with their id on it. */
+export interface Client {
+  id: ID;
+  name: string;
+  /** The book the work is for; empty means Personal. */
+  bookId?: ID;
+  /** Put away by the user: out of lists and totals, but kept with its bills and payments. */
+  removed?: boolean;
+  bills: ClientBill[];
+  /** Everything they have paid, into any book. */
+  received: Rupees;
 }
 
 export type RecurringKind = 'bill' | 'emi' | 'subscription' | 'income';

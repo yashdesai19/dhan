@@ -423,6 +423,7 @@ class AuthService:
             "dhan_net_worth_snapshots",
             "dhan_accounts",
             "dhan_categories",
+            "dhan_clients",
             "dhan_books",
             "refresh_tokens",
             "password_reset_tokens",

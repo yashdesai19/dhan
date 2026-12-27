@@ -89,6 +89,14 @@ class Transaction(Base):
         nullable=True,
         default=None,
     )
+    # For type 'income': the client who paid it
+    client_id: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("dhan_clients.id", name="fk_dhan_transactions_client_id", ondelete="SET NULL"),
+        nullable=True,
+        default=None,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),

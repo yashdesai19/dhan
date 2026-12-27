@@ -11,6 +11,8 @@ export interface EntryDraft extends DraftIds {
   amount: string;
   date?: string;
   note: string;
+  /** For income: the client who paid it. */
+  clientId?: ID;
   /** Also record it every month from now on. */
   repeat?: boolean;
 }

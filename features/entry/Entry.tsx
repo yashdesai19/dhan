@@ -1,7 +1,7 @@
 // Add expense and Add income: the fastest flows in the app (spec §14).
 import { useState, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -19,6 +19,8 @@ import {
 import { useAccounts, useAddExpense, useAddIncome, useCategories, useCreateRecurring } from '@/data/queries';
 import { undo } from '@/data/queries/actions';
 import { isApiMode } from '@/data/repositories';
+import { ClientPicker } from '@/features/clients/ClientSheet';
+import { useBookClients } from '@/features/clients/useBookClients';
 import { AccountSheet } from '@/features/shared/AccountSheet';
 import { CategorySheet } from '@/features/shared/CategorySheet';
 import { DateSheet } from '@/features/shared/DateSheet';
@@ -31,12 +33,13 @@ import { layout, space, useColors } from '@/theme';
 import type { CategoryKind, ID, Transaction } from '@/types/domain';
 import { ALL_BOOKS_ID, PERSONAL_BOOK_ID } from '@/utils/books';
 import { bookOf, categoriesOf, categoryOptions } from '@/utils/categories';
+import { clientStatus } from '@/utils/clients';
 import { dateLabel, dayLabel, dayMonth, monthOf } from '@/utils/dates';
 import { formatAmountInput, inrExact } from '@/utils/format';
 import { firstRepeat } from '@/utils/recurring';
 import { EntryHeader, EntryPill, useValidDraftIds } from './EntryParts';
 
-type Picker = 'account' | 'date' | 'category';
+type Picker = 'account' | 'date' | 'category' | 'client';
 
 function useEntry(kind: CategoryKind) {
   const { today, month } = useToday();
@@ -47,7 +50,11 @@ function useEntry(kind: CategoryKind) {
   const categories = categoriesQuery.data ?? [];
   const loading = accountsQuery.isPending || categoriesQuery.isPending;
   const active = useActiveBook();
-  useValidDraftIds(accounts, categories, active.id);
+  const { open: clients, query: clientsQuery } = useBookClients();
+  const { clientId: payerId } = useLocalSearchParams<{ clientId?: ID }>();
+  const payer = clients.find((c) => c.id === payerId);
+  // Opened from a client's page, it starts on an account of the client's book
+  useValidDraftIds(accounts, categories, payer ? bookOf(payer) : active.id);
   const draft = useEntryDraftStore((s) => s.draft);
   const patch = useEntryDraftStore((s) => s.patch);
   const reset = useEntryDraftStore((s) => s.reset);
@@ -61,7 +68,11 @@ function useEntry(kind: CategoryKind) {
   const [picking, setPicking] = useState<Picker | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [noteOpen, setNoteOpen] = useState(!!draft.note);
-  const repeat = !!draft.repeat;
+  // One the screen was opened for isn't put in the draft, where the next entry would find it
+  const [clientId, setClientId] = useState(payerId ?? draft.clientId);
+  const client = kind === 'income' ? clients.find((c) => c.id === clientId) : undefined;
+  // What a client pays is entered when it comes, never by itself
+  const repeat = !!draft.repeat && !client;
   const addRecurring = useCreateRecurring();
 
   const account = accounts.find((a) => a.id === draft.accountId && !a.archived);
@@ -83,7 +94,8 @@ function useEntry(kind: CategoryKind) {
         : ' · couldn’t set it to repeat';
     reset();
     highlight(t.id);
-    returnTo('/(tabs)');
+    if (payerId && router.canGoBack()) router.back();
+    else returnTo('/(tabs)');
     show({
       message: `${kind === 'expense' ? 'Expense saved' : 'Income added'} · ${t.title} ${inrExact(t.amount)}${elsewhere}${when}${repeats}`,
       actionLabel: 'Undo',
@@ -110,7 +122,7 @@ function useEntry(kind: CategoryKind) {
       setError('Choose a category.');
       return;
     }
-    const snapshot = draft;
+    const snapshot = { ...draft, clientId: client?.id };
     const add = kind === 'expense' ? addExpense : addIncome;
     add.mutate(
       {
@@ -120,6 +132,9 @@ function useEntry(kind: CategoryKind) {
         accountId: account?.id ?? draft.accountId,
         date: draft.date,
         note: draft.note || undefined,
+        clientId: client?.id,
+        // Called after the client, so lists and reports say who paid
+        title: client?.name,
       },
       {
         onSuccess: (t) => {
@@ -188,6 +203,16 @@ function useEntry(kind: CategoryKind) {
         onSaved={(c) => patch({ [field]: c.id })}
         onClosed={closed}
       />
+    ) : picking === 'client' ? (
+      <ClientPicker
+        value={client?.id}
+        bookId={bookId}
+        onPick={(c) => {
+          setClientId(c?.id);
+          patch({ clientId: c?.id });
+        }}
+        onClosed={closed}
+      />
     ) : null;
 
   return {
@@ -198,6 +223,10 @@ function useEntry(kind: CategoryKind) {
     bookName: active.hasBusiness ? book?.name : undefined,
     isBusiness: book?.kind === 'business',
     category,
+    client,
+    offersClient: book?.kind === 'business' || clients.length > 0,
+    /** What the client still has to pay. */
+    due: client ? Math.max(0, clientStatus(client).pending) : 0,
     options: categoryOptions(offered),
     chooseCategory: (id: string) => patch({ [field]: id }),
     value,
@@ -207,7 +236,8 @@ function useEntry(kind: CategoryKind) {
       addExpense.isPending ||
       addIncome.isPending ||
       addRecurring.isPending ||
-      (isApiMode && loading && !account),
+      (isApiMode && loading && !account) ||
+      (!!clientId && clientsQuery.isPending),
     error,
     repeat,
     toggleRepeat: () => patch({ repeat: !repeat }),
@@ -222,7 +252,9 @@ function useEntry(kind: CategoryKind) {
 type Entry = ReturnType<typeof useEntry>;
 
 const saveLabel = (verb: string, e: Entry) =>
-  [`${verb} ₹${formatAmountInput(e.draft.amount)}`, e.category?.short].filter(Boolean).join(' · ');
+  [`${verb} ₹${formatAmountInput(e.draft.amount)}`, e.client?.name ?? e.category?.short]
+    .filter(Boolean)
+    .join(' · ');
 
 /** Fills the screen. It only scrolls on a phone too short for all of it, or with very large text. */
 function Frame({ sheet, children }: { sheet: ReactNode; children: ReactNode }) {
@@ -367,8 +399,26 @@ export function AddIncomeScreen() {
           accessibilityLabel={`Amount plus ${formatAmountInput(e.draft.amount)} rupees`}
         />
         <Pills e={e} accountPrefix="To ">
+          {e.offersClient ? (
+            <EntryPill
+              icon={e.client ? 'user' : undefined}
+              label={e.client ? `From ${e.client.name}` : '+ Client'}
+              chevron={!!e.client}
+              accessibilityHint="Chooses the client who paid"
+              onPress={() => e.setPicking('client')}
+            />
+          ) : null}
+          {e.due > 0 && e.due !== e.value ? (
+            <EntryPill
+              label={`All ${inrExact(e.due)}`}
+              accessibilityHint="Enters everything they still have to pay"
+              onPress={() => e.patch({ amount: String(e.due) })}
+            />
+          ) : null}
           <EntryPill label={e.noteOpen ? '− Note' : '+ Note'} onPress={e.toggleNote} />
-          <EntryPill label={e.repeat ? '✓ Every month' : '+ Repeat'} onPress={e.toggleRepeat} />
+          {e.client ? null : (
+            <EntryPill label={e.repeat ? '✓ Every month' : '+ Repeat'} onPress={e.toggleRepeat} />
+          )}
         </Pills>
       </View>
       <Categories e={e} />
